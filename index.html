@@ -1352,9 +1352,7 @@
         setFormGen(entry?.gen ? entry.gen.map((v) => (isValidNum(v) ? String(v) : '')) : ['', '', '']);
         setFormWater(isValidNum(wVal) ? String(wVal) : '');
 
-        const hasSavedAny = Boolean(
-          (entry && (entry.ind?.some(isValidNum) || entry.gen?.some(isValidNum))) || isValidNum(wVal)
-        );
+        const hasSavedAny = Boolean(entry && entry.ind?.every(isValidNum) && entry.gen?.every(isValidNum) && isValidNum(wVal));
         if (isNavChanged || !isManualEditUnlockedRef.current) {
           setIsResultLocked(hasSavedAny);
         }
