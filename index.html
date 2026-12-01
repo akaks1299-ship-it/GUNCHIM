@@ -1170,7 +1170,7 @@
         fetchCloudWorkspace(true);
         const timer = setInterval(() => {
           fetchCloudWorkspace(true);
-        }, 4000);
+        }, 60000);
         return () => clearInterval(timer);
       }, [cloudCfg, syncCode, fetchCloudWorkspace]);
 
