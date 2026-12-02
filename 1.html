@@ -2253,21 +2253,9 @@
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => moveDay(-1)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold disabled:opacity-40"
-                      >
-                        ◀ 전일
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveDay(1)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold disabled:opacity-40"
-                      >
-                        익일 ▶
-                      </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <DayArrowButton dir={-1} onClick={() => moveDay(-1)} />
+                      <DayArrowButton dir={1} onClick={() => moveDay(1)} />
                     </div>
                   </div>
 
@@ -3026,9 +3014,9 @@
                           <span className="px-2 py-0.5 text-[11px] font-bold bg-slate-100 text-slate-600 rounded-full">미입력</span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <button type="button" onClick={() => moveTempDay(-1)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">◀ 전일</button>
-                        <button type="button" onClick={() => moveTempDay(1)} className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">익일 ▶</button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <DayArrowButton dir={-1} onClick={() => moveTempDay(-1)} />
+                        <DayArrowButton dir={1} onClick={() => moveTempDay(1)} />
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
@@ -3275,12 +3263,12 @@
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSheetSubView('logSummary')}
+                      onClick={() => setSheetSubView('tempView')}
                       className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${
-                        sheetSubView === 'logSummary' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+                        sheetSubView === 'tempView' ? 'bg-rose-700 text-white' : 'bg-rose-50 text-rose-800'
                       }`}
                     >
-                      일자별 수기일지 요약표
+                      🌡️ 변압기 온도 표·그래프
                     </button>
                     <button
                       type="button"
@@ -3392,115 +3380,7 @@
 
                 {sheetSubView === 'analytics' && <AnalyticsView workspace={workspace} ym={selectedYm} />}
                 {sheetSubView === 'aiDaily' && <AiDailyView workspace={workspace} ym={selectedYm} day={selectedDay} />}
-                {sheetSubView === 'logSummary' && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {Array.from({ length: daysInSelectedMonth }, (_, i) => i + 1).map((d) => {
-                      const m = computeDayMetrics(workspace, selectedYm, d);
-                      const tempDayRaw = workspace.tempByDate?.[`${selectedYm}-${String(d).padStart(2, '0')}`];
-                      const tempDay = tempDayRaw ? normTemp(tempDayRaw) : null;
-                      const tempHas = tempDay ? Object.values(tempDay).some((a) => a.some(isValidNum)) : false;
-                      if (!m.hasAnySaved && !tempHas) return null;
-                      return (
-                        <div key={d} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="font-extrabold">{selMonthNum}월 {d}일 수기일지 표</span>
-                            <div className="flex gap-1.5">
-                              <button type="button" onClick={() => handleCopyReportTable(m, false)} className="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-bold">
-                                표 복사
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  isDirtyInputRef.current = false;
-                                  isManualEditUnlockedRef.current = false;
-                                  setSelectedDay(d);
-                                  setActiveTab('input');
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-blue-50 text-xs font-bold text-blue-700"
-                              >
-                                열기
-                              </button>
-                            </div>
-                          </div>
-                          <table className="w-full border-collapse text-xs font-mono">
-                            <thead>
-                              <tr className="bg-slate-800 text-white font-sans">
-                                <th className="border border-slate-300 px-2 py-1.5">{selMonthNum}월 {d}일</th>
-                                <th className="border border-slate-300 px-2 py-1.5">산업 합계</th>
-                                <th className="border border-slate-300 px-2 py-1.5">주간</th>
-                                <th className="border border-slate-300 px-2 py-1.5">저녁</th>
-                                <th className="border border-slate-300 px-2 py-1.5">심야</th>
-                                <th className="border border-slate-300 px-2 py-1.5">합계</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              <tr>
-                                <td className="border border-slate-300 px-2 py-1 text-center font-sans font-bold bg-slate-50">금일</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right font-bold">{fmtIntComma(m.indCurrSum)}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.currGen[0]) ? fmtDec2Plain(m.currGen[0]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.currGen[1]) ? fmtDec2Plain(m.currGen[1]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.currGen[2]) ? fmtDec2Plain(m.currGen[2]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-center font-sans"></td>
-                              </tr>
-                              <tr className="text-slate-500">
-                                <td className="border border-slate-300 px-2 py-1 text-center font-sans bg-slate-50">전일</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtIntComma(m.indPrevSum)}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.prevGen[0]) ? fmtDec2Plain(m.prevGen[0]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.prevGen[1]) ? fmtDec2Plain(m.prevGen[1]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{isValidNum(m.prevGen[2]) ? fmtDec2Plain(m.prevGen[2]) : '-'}</td>
-                                <td className="border border-slate-300 px-2 py-1" />
-                              </tr>
-                              <tr className="bg-amber-50/60 font-bold">
-                                <td className="border border-slate-300 px-2 py-1 text-center font-sans">일사용</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtIntComma(m.indDailySum)}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genDaily[0])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genDaily[1])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genDaily[2])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right text-rose-700">{fmtDec2Comma(m.genDailyTotal)}</td>
-                              </tr>
-                              <tr className="bg-blue-50/40 font-bold">
-                                <td className="border border-slate-300 px-2 py-1 text-center font-sans">월누적</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtIntComma(m.indCumSum)}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genCum[0])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genCum[1])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right">{fmtDec2Plain(m.genCum[2])}</td>
-                                <td className="border border-slate-300 px-2 py-1 text-right text-blue-900">{fmtDec2Comma(m.genCumTotal)}</td>
-                              </tr>
-                            </tbody>
-                          </table>
-                          {tempHas && (
-                            <table className="w-full border-collapse text-xs font-mono mt-3">
-                              <thead>
-                                <tr className="bg-rose-700 text-white font-sans">
-                                  <th className="border border-slate-300 px-2 py-1.5">🌡️ 변압기(℃)</th>
-                                  {TEMP_SLOTS.map((h) => (
-                                    <th key={h} className="border border-slate-300 px-2 py-1.5">{h}시</th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {TEMP_TRAFOS.map((tr) => (
-                                  <tr key={tr.key}>
-                                    <td className="border border-slate-300 px-2 py-1 text-center font-sans font-bold bg-slate-50">{tr.label}</td>
-                                    {TEMP_SLOTS.map((h, i) => (
-                                      <td key={h} className="border border-slate-300 px-2 py-1 text-center">{isValidNum(tempDay[tr.key][i]) ? tempDay[tr.key][i] : '-'}</td>
-                                    ))}
-                                  </tr>
-                                ))}
-                                <tr className="bg-sky-50 text-sky-900">
-                                  <td className="border border-slate-300 px-2 py-1 text-center font-sans font-bold">실외</td>
-                                  {TEMP_SLOTS.map((h, i) => (
-                                    <td key={h} className="border border-slate-300 px-2 py-1 text-center">{isValidNum(tempDay.out[i]) ? tempDay.out[i] : '-'}</td>
-                                  ))}
-                                </tr>
-                              </tbody>
-                            </table>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                {sheetSubView === 'tempView' && <TempAnalysisView workspace={workspace} ym={selectedYm} day={selectedDay} />}
 
                 {sheetSubView === 'waterCycle' && (
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
@@ -4501,6 +4381,231 @@
     // =========================================================================
     // 9-1. AI 하루 분석 (Claude API 직접 호출 · API 키는 이 기기 브라우저에만 저장)
     // =========================================================================
+    // =========================================================================
+    // 9-0. 공용 UI: 전일/익일 화살표 버튼, 온도 꺾은선 그래프, 변압기 온도 표·그래프 화면
+    // =========================================================================
+    function DayArrowButton({ dir, onClick, disabled = false }) {
+      return (
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={dir < 0 ? '전일' : '익일'}
+          className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 inline-flex items-center justify-center rounded-xl bg-slate-900 hover:bg-slate-700 text-white shadow-md border-2 border-slate-900 active:scale-95 transition disabled:opacity-30"
+        >
+          <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d={dir < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} />
+          </svg>
+        </button>
+      );
+    }
+
+    function TempLineChart({ series, xLabels, showValues = false, xLabelStep = 1 }) {
+      const W = 640, H = 300, L = 42, R = 16, T = 18, B = 34;
+      const all = series.flatMap((sr) => sr.values).filter((v) => v !== null && Number.isFinite(v));
+      if (!all.length) return <div className="py-10 text-center text-sm text-slate-400">표시할 온도 데이터가 없습니다.</div>;
+      let lo = Math.floor(Math.min(...all)) - 1;
+      let hi = Math.ceil(Math.max(...all)) + 1;
+      if (hi - lo < 4) hi = lo + 4;
+      const n = xLabels.length;
+      const xAt = (i) => (n === 1 ? (L + W - R) / 2 : L + ((W - L - R) * i) / (n - 1));
+      const yAt = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+      const ticks = [0, 1, 2, 3, 4].map((k) => lo + ((hi - lo) * k) / 4);
+      const fmt = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+      const pathOf = (values) => {
+        let d = '';
+        let pen = false;
+        values.forEach((v, i) => {
+          if (v === null || !Number.isFinite(v)) { pen = false; return; }
+          d += `${pen ? 'L' : 'M'}${xAt(i).toFixed(1)} ${yAt(v).toFixed(1)} `;
+          pen = true;
+        });
+        return d.trim();
+      };
+      return (
+        <div>
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="온도 그래프">
+            {ticks.map((t, k) => (
+              <g key={k}>
+                <line x1={L} x2={W - R} y1={yAt(t)} y2={yAt(t)} stroke="#e2e8f0" strokeWidth="1" />
+                <text x={L - 6} y={yAt(t) + 4} textAnchor="end" fontSize="11" fill="#64748b">{fmt(t)}</text>
+              </g>
+            ))}
+            {xLabels.map((lb, i) => (i % xLabelStep === 0 ? (
+              <text key={i} x={xAt(i)} y={H - 12} textAnchor="middle" fontSize="12" fill="#475569" fontWeight="600">{lb}</text>
+            ) : null))}
+            {series.map((sr) => (
+              <g key={sr.name}>
+                <path d={pathOf(sr.values)} fill="none" stroke={sr.color} strokeWidth="2.5" strokeDasharray={sr.dash || undefined} strokeLinejoin="round" strokeLinecap="round" />
+                {sr.values.map((v, i) => (v === null || !Number.isFinite(v) ? null : (
+                  <g key={i}>
+                    <circle cx={xAt(i)} cy={yAt(v)} r={showValues ? 4 : 2.6} fill={sr.color} />
+                    {showValues && <text x={xAt(i)} y={yAt(v) - 8} textAnchor="middle" fontSize="11" fontWeight="700" fill={sr.color}>{fmt(v)}</text>}
+                  </g>
+                )))}
+              </g>
+            ))}
+          </svg>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 mt-1 text-xs font-bold text-slate-700">
+            {series.map((sr) => (
+              <span key={sr.name} className="inline-flex items-center gap-1.5">
+                <svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke={sr.color} strokeWidth="3" strokeDasharray={sr.dash || undefined} /></svg>
+                {sr.name}
+              </span>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function TempAnalysisView({ workspace, ym, day }) {
+      const dim = getDaysInMonth(ym);
+      const [mode, setMode] = useState('day');
+      const [selDay, setSelDay] = useState(() => Math.min(Math.max(day || 1, 1), dim));
+      useEffect(() => { setSelDay((d) => Math.min(d, dim)); }, [ym, dim]);
+
+      const ymdOf = (d) => `${ym}-${String(d).padStart(2, '0')}`;
+      const toNums = (arr) => arr.map((v) => (isValidNum(v) ? Number(v) : null));
+      const dayData = (d) => {
+        const raw = workspace.tempByDate?.[ymdOf(d)];
+        if (!raw) return null;
+        const t = normTemp(raw);
+        const o = { t200: toNums(t.t200), t250: toNums(t.t250), t600: toNums(t.t600), out: toNums(t.out) };
+        return Object.values(o).some((a) => a.some((v) => v !== null)) ? o : null;
+      };
+      const monthData = useMemo(
+        () => Array.from({ length: dim }, (_, i) => dayData(i + 1)),
+        [workspace.tempByDate, ym, dim]
+      );
+      const stat = (arr) => {
+        const v = arr.filter((x) => x !== null);
+        if (!v.length) return null;
+        return { avg: Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10, max: Math.max(...v) };
+      };
+      const COLORS = { t200: '#e11d48', t250: '#d97706', t600: '#7c3aed', out: '#0284c7' };
+      const LINES = [
+        ...TEMP_TRAFOS.map((tr) => ({ key: tr.key, name: tr.label, color: COLORS[tr.key] })),
+        { key: 'out', name: '실외', color: COLORS.out, dash: '6 4' },
+      ];
+
+      const cur = monthData[selDay - 1];
+      const mNum = Number(ym.slice(5));
+
+      return (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold text-slate-900">🌡️ {mNum}월 변압기 온도</h3>
+            <div className="flex gap-1.5">
+              {[['day', '일별'], ['month', '월간']].map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setMode(k)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold ${mode === k ? 'bg-rose-700 text-white' : 'bg-slate-100 text-slate-700'}`}
+                >{label}</button>
+              ))}
+            </div>
+          </div>
+
+          {mode === 'day' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-lg font-extrabold text-slate-900">{mNum}월 {selDay}일</div>
+                <div className="flex items-center gap-2">
+                  <DayArrowButton dir={-1} disabled={selDay <= 1} onClick={() => setSelDay((d) => Math.max(1, d - 1))} />
+                  <DayArrowButton dir={1} disabled={selDay >= dim} onClick={() => setSelDay((d) => Math.min(dim, d + 1))} />
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
+                {Array.from({ length: dim }, (_, i) => i + 1).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setSelDay(d)}
+                    className={`shrink-0 w-9 h-9 rounded-full text-xs font-bold border ${
+                      d === selDay ? 'bg-rose-700 text-white border-rose-700' : monthData[d - 1] ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-white text-slate-400 border-slate-200'
+                    }`}
+                  >{d}</button>
+                ))}
+              </div>
+
+              {!cur ? (
+                <div className="py-10 text-center text-sm text-slate-400">{mNum}월 {selDay}일 변압기 온도 기록이 없습니다.</div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-sm text-center font-mono">
+                      <thead>
+                        <tr className="bg-rose-700 text-white font-sans">
+                          <th className="border border-slate-300 px-3 py-2">변압기(℃)</th>
+                          {TEMP_SLOTS.map((h) => (<th key={h} className="border border-slate-300 px-3 py-2">{h}시</th>))}
+                        </tr>
+                      </thead>
+                      <tbody className="font-bold">
+                        {LINES.map((ln) => (
+                          <tr key={ln.key} className={ln.key === 'out' ? 'bg-sky-50 text-sky-900' : ''}>
+                            <td className="border border-slate-300 px-3 py-2 font-sans font-extrabold bg-slate-50 whitespace-nowrap">{ln.name}</td>
+                            {cur[ln.key].map((v, i) => (
+                              <td key={i} className="border border-slate-300 px-3 py-2">{v === null ? '-' : v}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TempLineChart
+                    xLabels={TEMP_SLOTS.map((h) => `${h}시`)}
+                    showValues
+                    series={LINES.map((ln) => ({ name: ln.name, color: ln.color, dash: ln.dash, values: cur[ln.key] }))}
+                  />
+                </>
+              )}
+            </div>
+          )}
+
+          {mode === 'month' && (
+            <div className="space-y-3">
+              <div className="text-xs text-slate-500">일별 평균 온도 추이입니다. 표의 행을 누르면 그날의 일별 화면으로 이동합니다.</div>
+              <TempLineChart
+                xLabels={Array.from({ length: dim }, (_, i) => String(i + 1))}
+                xLabelStep={dim > 20 ? 3 : dim > 12 ? 2 : 1}
+                series={LINES.map((ln) => ({
+                  name: ln.name,
+                  color: ln.color,
+                  dash: ln.dash,
+                  values: monthData.map((dd) => (dd ? (stat(dd[ln.key])?.avg ?? null) : null)),
+                }))}
+              />
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs sm:text-sm text-center font-mono">
+                  <thead>
+                    <tr className="bg-slate-800 text-white font-sans">
+                      <th className="border border-slate-700 px-2 py-2">일</th>
+                      {LINES.map((ln) => (<th key={ln.key} className={`border border-slate-700 px-2 py-2 ${ln.key === 'out' ? 'bg-sky-800' : ''}`}>{ln.name}<div className="font-normal text-[10px] opacity-80">평균 / 최고</div></th>))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {monthData.map((dd, i) => (dd ? (
+                      <tr key={i} onClick={() => { setSelDay(i + 1); setMode('day'); }} className="cursor-pointer hover:bg-rose-50">
+                        <td className="border border-slate-200 px-2 py-1.5 font-sans font-extrabold bg-slate-50">{i + 1}</td>
+                        {LINES.map((ln) => {
+                          const st = stat(dd[ln.key]);
+                          return <td key={ln.key} className="border border-slate-200 px-2 py-1.5">{st ? `${st.avg} / ${st.max}` : '-'}</td>;
+                        })}
+                      </tr>
+                    ) : null))}
+                    {!monthData.some(Boolean) && (
+                      <tr><td colSpan={LINES.length + 1} className="py-8 text-slate-400 font-sans">이 달에는 변압기 온도 기록이 없습니다.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
     const AI_PROVIDER_LS = 'gumchim_ai_provider_v1';
     const AI_KEY_LS = 'gumchim_ai_key_v1';
     const AI_MODEL_LS = 'gumchim_ai_model_v1';
