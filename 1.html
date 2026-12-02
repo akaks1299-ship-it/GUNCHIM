@@ -1226,6 +1226,7 @@
       const [formGen, setFormGen] = useState(['', '', '']);
       const [formWater, setFormWater] = useState('');
       const [genFixed, setGenFixed] = useState(['', '', '']);   // 일반용: 정수부 고정값(소수만 입력 모드)
+      const [genTail, setGenTail] = useState([null, null, null]);   // 일반용: 뒤 4자리 입력창(null=닫힘, 문자열=열림)
       const [waterFixed, setWaterFixed] = useState(null);       // 지하수: 앞자리 고정값(십의 자리부터 입력 모드)
       const [indSel, setIndSel] = useState([[], [], []]);            // 산업용: 선택한 더하기 값(칸별)
       const [tempSlot, setTempSlot] = useState(0);
@@ -1815,6 +1816,13 @@
           ['월누적', fmtIntComma(metrics.indCumSum), fmtDec2Plain(metrics.genCum[0]), fmtDec2Plain(metrics.genCum[1]), fmtDec2Plain(metrics.genCum[2]), fmtDec2Comma(metrics.genCumTotal)],
         ];
         const blocks = [mainRows];
+        if (includeWater && metrics.water) {
+          const w = metrics.water;
+          blocks.push([
+            ['물(톤)', '금일 지침', '전일 지침', '일사용', '주기누적'],
+            ['물', w.curr !== null ? fmtIntComma(w.curr) : '', w.prev !== null ? fmtIntComma(w.prev) : '', w.daily !== null ? w.daily : '', w.cum !== null ? fmtIntComma(w.cum) : ''],
+          ]);
+        }
         const tRaw = workspace.tempByDate?.[metrics.ymd];
         if (tRaw) {
           const t = normTemp(tRaw);
@@ -2348,6 +2356,13 @@
                         >
                           {copiedKey === 'cell-일반' ? '✔️ 복사됨!' : '일반 복사'}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => copyCellValues([savedDayMetrics.water.curr], 'h', '물')}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-sky-800 text-xs sm:text-sm font-extrabold shadow"
+                        >
+                          {copiedKey === 'cell-물' ? '✔️ 복사됨!' : '물 복사'}
+                        </button>
                       </div>
                     </div>
 
@@ -2450,6 +2465,27 @@
                             <td className="border border-slate-300 px-3 py-3 text-right text-blue-900 bg-blue-100/70 font-extrabold text-base sm:text-xl">
                               {fmtDec2Comma(savedDayMetrics.genCumTotal)}
                             </td>
+                          </tr>
+                        </tbody>
+                      </table>
+
+                      <table style={{ userSelect: 'text', WebkitUserSelect: 'text' }} className="w-full border-collapse bg-white shadow-sm text-sm sm:text-lg select-text mt-3">
+                        <thead>
+                          <tr className="bg-sky-700 text-white font-extrabold">
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">💧 물(톤)</th>
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">금일 지침</th>
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">전일 지침</th>
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">일사용</th>
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">주기누적</th>
+                          </tr>
+                        </thead>
+                        <tbody className="font-mono font-bold">
+                          <tr>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-sky-50 text-sky-800">물</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl text-sky-900">{savedDayMetrics.water.curr !== null ? fmtIntComma(savedDayMetrics.water.curr) : '-'}</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-slate-600">{savedDayMetrics.water.prev !== null ? fmtIntComma(savedDayMetrics.water.prev) : '-'}</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl text-blue-700">{savedDayMetrics.water.daily !== null ? savedDayMetrics.water.daily : '-'}</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-slate-600">{savedDayMetrics.water.cum !== null ? fmtIntComma(savedDayMetrics.water.cum) : '-'}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -2758,7 +2794,16 @@
                                       }
                                     }, 0);
                                   };
+                                  const tailVal = (d) => {
+                                    if (!okPrev || d.length !== 4) return '';
+                                    const pc = toCents(prevVal);
+                                    let c = Math.floor(pc / 10000) * 10000 + Number(d);
+                                    if (c < pc) c += 10000;   // 100 단위가 넘어간 경우(예: 1198.xx → 1201.xx)
+                                    return (c / 100).toFixed(2);
+                                  };
+                                  const setTail = (v) => { const t = [...genTail]; t[idx] = v; setGenTail(t); };
                                   return (
+                                    <>
                                     <div data-chips="gen-v3" className="mt-2 grid grid-cols-3 gap-1.5">
                                       {[
                                         { label: '전값 · 소수만', p: prevInt },
@@ -2777,6 +2822,46 @@
                                         </button>
                                       ))}
                                     </div>
+                                    <div className="mt-2">
+                                      {genTail[idx] === null ? (
+                                        <button
+                                          type="button"
+                                          disabled={!okPrev}
+                                          onClick={() => { setTail(''); setTimeout(() => { const el = document.getElementById(`gen-tail-${idx}`); if (el) el.focus(); }, 0); }}
+                                          className="w-full py-2 rounded-lg border border-emerald-400 bg-emerald-50 text-emerald-800 text-xs font-extrabold hover:bg-emerald-100 disabled:opacity-40"
+                                        >
+                                          🔢 뒤 4자리만 입력
+                                          <span className="ml-1.5 font-mono text-[10px] font-bold text-slate-500">{okPrev ? `2356 → ${tailVal('2356')}` : ''}</span>
+                                        </button>
+                                      ) : (
+                                        <div className="flex items-center gap-2">
+                                          <input
+                                            id={`gen-tail-${idx}`}
+                                            type="text"
+                                            inputMode="numeric"
+                                            autoComplete="off"
+                                            maxLength={4}
+                                            value={genTail[idx]}
+                                            placeholder="뒤 4자리 (예: 2356)"
+                                            onChange={(e) => {
+                                              const d = e.target.value.replace(/\D/g, '').slice(0, 4);
+                                              if (d.length === 4) {
+                                                isDirtyInputRef.current = true;
+                                                const next = [...formGen];
+                                                next[idx] = tailVal(d);
+                                                setFormGen(next);
+                                                setTail(null);
+                                              } else {
+                                                setTail(d);
+                                              }
+                                            }}
+                                            className="min-w-0 w-full px-3 py-2 rounded-lg border-2 border-emerald-400 text-base font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                          />
+                                          <button type="button" onClick={() => setTail(null)} className="shrink-0 px-3 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">닫기</button>
+                                        </div>
+                                      )}
+                                    </div>
+                                    </>
                                   );
                                 })()}
                               </div>
