@@ -267,9 +267,15 @@
         };
 
         const day14Val = next.waterByDate[`${ym}-14`];
-        if (ym !== '2026-11' && isValidNum(day14Val)) {
-          currM.base.waterDay15Prev = Number(day14Val);
-          currM.base.waterCumBase = Number(day14Val);
+        if (isValidNum(day14Val)) {
+          if (ym !== '2026-11') {
+            currM.base.waterDay15Prev = Number(day14Val);
+            currM.base.waterCumBase = Number(day14Val);
+          } else {
+            // 2026-11 주기는 수동 입력값을 우선하되, 비어 있으면 11/14 지침으로 채움 (누적이 '-'로 나오던 문제)
+            if (!isValidNum(currM.base.waterDay15Prev)) currM.base.waterDay15Prev = Number(day14Val);
+            if (!isValidNum(currM.base.waterCumBase)) currM.base.waterCumBase = Number(day14Val);
+          }
         }
 
         const prevYm = shiftMonth(ym, -1);
@@ -1809,7 +1815,7 @@
             fmtDec2Plain(metrics.currGen[0]),
             fmtDec2Plain(metrics.currGen[1]),
             fmtDec2Plain(metrics.currGen[2]),
-            includeWater && metrics.water.daily !== null ? `물 : ${metrics.water.daily}` : '',
+            '',
           ],
           ['전일', fmtIntComma(metrics.indPrevSum), fmtDec2Plain(metrics.prevGen[0]), fmtDec2Plain(metrics.prevGen[1]), fmtDec2Plain(metrics.prevGen[2]), ''],
           ['일사용', fmtIntComma(metrics.indDailySum), fmtDec2Plain(metrics.genDaily[0]), fmtDec2Plain(metrics.genDaily[1]), fmtDec2Plain(metrics.genDaily[2]), fmtDec2Comma(metrics.genDailyTotal)],
@@ -1819,7 +1825,7 @@
         if (includeWater && metrics.water) {
           const w = metrics.water;
           blocks.push([
-            ['물(톤)', '금일 지침', '전일 지침', '일사용', '주기누적'],
+            ['물(톤)', '금일 지침', '전일 지침', '일사용', '누적(15일 기준)'],
             ['물', w.curr !== null ? fmtIntComma(w.curr) : '', w.prev !== null ? fmtIntComma(w.prev) : '', w.daily !== null ? w.daily : '', w.cum !== null ? fmtIntComma(w.cum) : ''],
           ]);
         }
@@ -2401,9 +2407,7 @@
                             <td className="border border-slate-300 px-3 py-3 text-right text-base sm:text-xl">
                               {isValidNum(savedDayMetrics.currGen[2]) ? fmtDec2Plain(savedDayMetrics.currGen[2]) : '-'}
                             </td>
-                            <td className="border border-slate-300 px-3 py-3 text-center font-sans font-extrabold text-sky-700 bg-sky-50 text-base sm:text-xl whitespace-nowrap">
-                              {savedDayMetrics.water.daily !== null ? `물 : ${savedDayMetrics.water.daily}` : '물 : -'}
-                            </td>
+                            <td className="border border-slate-300 px-3 py-3 text-center bg-slate-50"></td>
                           </tr>
 
                           <tr className="text-slate-600">
@@ -2476,7 +2480,7 @@
                             <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">금일 지침</th>
                             <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">전일 지침</th>
                             <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">일사용</th>
-                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">주기누적</th>
+                            <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">누적<div className="text-[10px] font-semibold opacity-90">15일 기준</div></th>
                           </tr>
                         </thead>
                         <tbody className="font-mono font-bold">
