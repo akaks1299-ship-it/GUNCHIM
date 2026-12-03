@@ -103,6 +103,25 @@
     // 일반용 자동 소수점: 숫자만 입력하면 끝에서 2번째에 소수점 자동 삽입
     // - 점이 이미 있고 소수 2자리 이하이면 그대로 둠 (소수만 입력 / 앞자리 자유 수정)
     // - 지울 때는 자동 재배열 없이 지운 그대로 유지
+    // 입력 단계 처리: 정한 자리수(n)까지는 끝자리로 보고 전체 값으로 완성하고,
+    // 그보다 더 입력하면 처음부터 입력한 숫자 그대로(전체 값)로 본다.
+    function tailStep(store, key, raw, old, prevVal, n, convert) {
+      raw = String(raw ?? '');
+      old = String(old ?? '');
+      const rec = store[key];
+      let typed = null;
+      if (isValidNum(prevVal)) {
+        if (rec && rec.shown === old && raw.length > old.length && raw.startsWith(old) && /^\d+$/.test(raw.slice(old.length))) {
+          typed = rec.typed + raw.slice(old.length);              // 방금 만든 값 뒤에 이어서 입력 -> 처음부터 친 숫자로 이어감
+        } else if (/^\d+$/.test(raw) && raw.length >= old.length && (old === '' || old.length < n)) {
+          typed = raw;                                            // 빈 칸/짧은 값에서 새로 입력
+        }
+      }
+      if (typed === null) { store[key] = null; return { handled: false }; }
+      const value = typed.length === n ? (convert(typed) ?? typed) : typed;
+      store[key] = { typed, shown: value };
+      return { handled: true, value };
+    }
     // 끝 n자리만 입력 -> 전일값 기준 전체 값으로 완성 (정수 계량기용: 산업전기·지하수)
     function autoTailInt(raw, oldVal, prevVal, nDigits) {
       if (!isValidNum(prevVal)) return raw;
@@ -1253,7 +1272,8 @@
       const [formGen, setFormGen] = useState(['', '', '']);
       const [formWater, setFormWater] = useState('');
       const [genFixed, setGenFixed] = useState(['', '', '']);   // 일반용: 정수부 고정값(소수만 입력 모드)
-      const [genTail, setGenTail] = useState(['', '', '']);   // 일반용: 뒤 3자리 입력창에 입력 중인 숫자
+      const [genTail, setGenTail] = useState(['', '', '']);   // (미사용)
+      const tailStoreRef = useRef({});                         // 끝자리 입력 중인 숫자 기록
       const [waterFixed, setWaterFixed] = useState(null);       // 지하수: 앞자리 고정값(십의 자리부터 입력 모드)
       const [indSel, setIndSel] = useState([[], [], []]);            // 산업용: 선택한 더하기 값(칸별)
       const [tempSlot, setTempSlot] = useState(0);
@@ -2653,7 +2673,9 @@
                                   onChange={(e) => {
                                     isDirtyInputRef.current = true;
                                     const next = [...formInd];
-                                    next[idx] = autoTailInt(cleanNumericInput(e.target.value), formInd[idx], prevVal, 2);
+                                    const rawInd = cleanNumericInput(e.target.value);
+                                    const stInd = tailStep(tailStoreRef.current, 'ind' + idx, rawInd, formInd[idx], prevVal, 2, (d) => autoTailInt(d, '', prevVal, 2));
+                                    next[idx] = stInd.handled ? stInd.value : rawInd;
                                     setFormInd(next);
                                   }}
                                   placeholder={isValidNum(prevVal) ? `끝 2자리만 입력 (전일 ${prevVal})` : '지침 입력'}
@@ -2685,22 +2707,7 @@
                               배수 ×720 (소수 둘째자리 정밀 반올림)
                             </span>
                             <h3 className="text-base font-extrabold text-slate-900 mt-1">2. 일반용 전기 검침</h3>
-                            <div className="mt-1 text-[11px] font-extrabold text-blue-700">✏️ 끝 3자리만 입력 (예: 전일 1191.65 → 356 입력 → 1193.56)</div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                isDirtyInputRef.current = true;
-                                const pg = livePreviewMetrics?.prevGen || [];
-                                setFormGen([0, 1, 2].map((i) => (isValidNum(pg[i]) ? Number(pg[i]).toFixed(2) : formGen[i])));
-                                setTimeout(() => {
-                                  const el = document.getElementById('gen-in-0');
-                                  if (el) el.focus();
-                                }, 0);
-                              }}
-                              className="mt-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 text-xs font-extrabold hover:bg-blue-100"
-                            >
-                              ⬇ 3칸 전일값 모두 가져오기
-                            </button>
+                            <div className="mt-1 text-[11px] font-extrabold text-blue-700">✏️ 끝 3자리만 입력 (예: 전일 1191.65 → 356 또는 3.56 입력 → 1193.56)</div>
                           </div>
                           <div className="text-right text-xs text-slate-500">
                             <div className="font-bold text-blue-700">
@@ -2766,8 +2773,17 @@
                                   onChange={(e) => {
                                     isDirtyInputRef.current = true;
                                     const next = [...formGen];
-                                    const conv = autoTailGen(e.target.value, formGen[idx], prevVal);
-                                    next[idx] = conv !== null ? conv : formatGenInput(e.target.value, genFixed[idx], formGen[idx]);
+                                    const rawGen = e.target.value;
+                                    const mDot = /^(\d)\.(\d{2})$/.exec(rawGen);   // 3.12 처럼 소수점을 찍어도 끝 3자리로 보고 완성
+                                    const stG = mDot ? { handled: false } : tailStep(tailStoreRef.current, 'gen' + idx, rawGen, formGen[idx], prevVal, 3, (d) => autoTailGen(d, '', prevVal));
+                                    if (mDot && isValidNum(prevVal)) {
+                                      tailStoreRef.current['gen' + idx] = null;
+                                      next[idx] = autoTailGen(mDot[1] + mDot[2], '', prevVal) ?? formatGenInput(rawGen, genFixed[idx], formGen[idx]);
+                                    } else if (stG.handled) {
+                                      next[idx] = /^\d{4,}$/.test(stG.value) ? formatGenInput(stG.value, genFixed[idx], '') : stG.value;
+                                    } else {
+                                      next[idx] = formatGenInput(rawGen, genFixed[idx], formGen[idx]);
+                                    }
                                     setFormGen(next);
                                   }}
                                   placeholder={isValidNum(prevVal) ? `끝 3자리만 입력 (전일 ${Number(prevVal).toFixed(2)})` : '숫자만 입력 (소수점 자동)'}
@@ -2859,7 +2875,9 @@
                                 isDirtyInputRef.current = true;
                                 const raw = cleanNumericInput(e.target.value);
                                 setWaterFixed(null);
-                                setFormWater(autoTailInt(raw, formWater, livePreviewMetrics?.water?.prev, 2));
+                                const wPrevIn = livePreviewMetrics?.water?.prev;
+                                const stW = tailStep(tailStoreRef.current, 'water', raw, formWater, wPrevIn, 2, (d) => autoTailInt(d, '', wPrevIn, 2));
+                                setFormWater(stW.handled ? stW.value : raw);
                               }}
                               placeholder={
                                 livePreviewMetrics?.water.prev !== null
