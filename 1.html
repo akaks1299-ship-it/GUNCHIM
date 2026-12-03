@@ -1232,7 +1232,7 @@
       const [formGen, setFormGen] = useState(['', '', '']);
       const [formWater, setFormWater] = useState('');
       const [genFixed, setGenFixed] = useState(['', '', '']);   // 일반용: 정수부 고정값(소수만 입력 모드)
-      const [genTail, setGenTail] = useState([null, null, null]);   // 일반용: 뒤 4자리 입력창(null=닫힘, 문자열=열림)
+      const [genTail, setGenTail] = useState(['', '', '']);   // 일반용: 뒤 3자리 입력창에 입력 중인 숫자
       const [waterFixed, setWaterFixed] = useState(null);       // 지하수: 앞자리 고정값(십의 자리부터 입력 모드)
       const [indSel, setIndSel] = useState([[], [], []]);            // 산업용: 선택한 더하기 값(칸별)
       const [tempSlot, setTempSlot] = useState(0);
@@ -2778,93 +2778,59 @@
                                 {(() => {
                                   const okPrev = isValidNum(prevVal);
                                   const prevFixed = okPrev ? Number(prevVal).toFixed(2) : '';
-                                  const prevInt = okPrev ? prevFixed.split('.')[0] : '';
-                                  const plusInt = okPrev ? String(Number(prevInt) + 1) : '';
-                                  const plus2Int = okPrev ? String(Number(prevInt) + 2) : '';
-                                  const setVal = (val, fixedP) => {
-                                    isDirtyInputRef.current = true;
-                                    const next = [...formGen];
-                                    next[idx] = val;
-                                    setFormGen(next);
-                                    const nf = [...genFixed];
-                                    nf[idx] = fixedP;
-                                    setGenFixed(nf);
-                                    setTimeout(() => {
-                                      const el = document.getElementById(`gen-in-${idx}`);
-                                      if (el) {
-                                        el.focus();
-                                        const L = el.value.length;
-                                        try { el.setSelectionRange(L, L); } catch (err) {}
-                                      }
-                                    }, 0);
-                                  };
+                                  const curVal = formGen[idx];
+                                  const diff = okPrev && isValidNum(curVal) ? (toCents(curVal) - toCents(prevVal)) / 100 : null;
+                                  // 뒤 3자리(정수 끝 1자리 + 소수 2자리)로 전체 값 만들기. 하루 증가가 3 미만이라 이것만으로 충분.
                                   const tailVal = (d) => {
-                                    if (!okPrev || d.length !== 4) return '';
+                                    if (!okPrev || d.length !== 3) return '';
                                     const pc = toCents(prevVal);
-                                    let c = Math.floor(pc / 10000) * 10000 + Number(d);
-                                    if (c < pc) c += 10000;   // 100 단위가 넘어간 경우(예: 1198.xx → 1201.xx)
+                                    let c = Math.floor(pc / 1000) * 1000 + Number(d);
+                                    if (c < pc) c += 1000;   // 10 단위가 넘어간 경우(예: 1199.56 → 000 입력 → 1200.00)
                                     return (c / 100).toFixed(2);
                                   };
-                                  const setTail = (v) => { const t = [...genTail]; t[idx] = v; setGenTail(t); };
+                                  const tailText = genTail[idx] || '';
                                   return (
                                     <>
-                                    <div data-chips="gen-v3" className="mt-2 grid grid-cols-3 gap-1.5">
-                                      {[
-                                        { label: '전값 · 소수만', p: prevInt },
-                                        { label: '+1 · 소수만', p: plusInt },
-                                        { label: '+2 · 소수만', p: plus2Int },
-                                      ].map(({ label, p }) => (
-                                        <button
-                                          key={label}
-                                          type="button"
+                                      <div className="mt-2 flex items-center gap-2">
+                                        <input
+                                          id={`gen-tail-${idx}`}
+                                          type="text"
+                                          inputMode="numeric"
+                                          autoComplete="off"
+                                          maxLength={3}
                                           disabled={!okPrev}
-                                          onClick={() => setVal(p + '.', p)}
-                                          className="py-2 px-1 rounded-lg border border-blue-300 bg-white text-blue-800 text-xs font-extrabold hover:bg-blue-50 disabled:opacity-40 leading-tight"
-                                        >
-                                          {label}
-                                          <div className="font-mono text-[10px] font-bold text-slate-500">{okPrev ? `${p}.__` : '-'}</div>
-                                        </button>
-                                      ))}
-                                    </div>
-                                    <div className="mt-2">
-                                      {genTail[idx] === null ? (
-                                        <button
-                                          type="button"
-                                          disabled={!okPrev}
-                                          onClick={() => { setTail(''); setTimeout(() => { const el = document.getElementById(`gen-tail-${idx}`); if (el) el.focus(); }, 0); }}
-                                          className="w-full py-2 rounded-lg border border-emerald-400 bg-emerald-50 text-emerald-800 text-xs font-extrabold hover:bg-emerald-100 disabled:opacity-40"
-                                        >
-                                          🔢 뒤 4자리만 입력
-                                          <span className="ml-1.5 font-mono text-[10px] font-bold text-slate-500">{okPrev ? `2356 → ${tailVal('2356')}` : ''}</span>
-                                        </button>
-                                      ) : (
-                                        <div className="flex items-center gap-2">
-                                          <input
-                                            id={`gen-tail-${idx}`}
-                                            type="text"
-                                            inputMode="numeric"
-                                            autoComplete="off"
-                                            maxLength={4}
-                                            value={genTail[idx]}
-                                            placeholder="뒤 4자리 (예: 2356)"
-                                            onChange={(e) => {
-                                              const d = e.target.value.replace(/\D/g, '').slice(0, 4);
-                                              if (d.length === 4) {
-                                                isDirtyInputRef.current = true;
-                                                const next = [...formGen];
-                                                next[idx] = tailVal(d);
-                                                setFormGen(next);
-                                                setTail(null);
-                                              } else {
-                                                setTail(d);
-                                              }
-                                            }}
-                                            className="min-w-0 w-full px-3 py-2 rounded-lg border-2 border-emerald-400 text-base font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                          />
-                                          <button type="button" onClick={() => setTail(null)} className="shrink-0 px-3 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">닫기</button>
+                                          value={tailText}
+                                          placeholder={okPrev ? '뒤 3자리 (예: 356)' : '전일값 없음'}
+                                          onChange={(e) => {
+                                            const d = e.target.value.replace(/\D/g, '').slice(0, 3);
+                                            const t = [...genTail];
+                                            if (d.length === 3) {
+                                              isDirtyInputRef.current = true;
+                                              const next = [...formGen];
+                                              next[idx] = tailVal(d);
+                                              setFormGen(next);
+                                              t[idx] = '';
+                                            } else {
+                                              t[idx] = d;
+                                            }
+                                            setGenTail(t);
+                                          }}
+                                          className="min-w-0 w-full px-3 py-2 rounded-lg border-2 border-emerald-400 text-base font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:border-slate-200"
+                                        />
+                                        <span className="shrink-0 font-mono text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                                          {okPrev ? `356 → ${tailVal('356')}` : ''}
+                                        </span>
+                                      </div>
+                                      {diff !== null && diff < 0 && (
+                                        <div role="alert" className="mt-1.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 text-xs font-extrabold px-2.5 py-1.5">
+                                          ⚠ 전일보다 작습니다 ({diff.toFixed(2)}). 값을 다시 확인하세요.
                                         </div>
                                       )}
-                                    </div>
+                                      {diff !== null && diff >= 3 && (
+                                        <div role="alert" className="mt-1.5 rounded-lg bg-amber-50 border border-amber-400 text-amber-800 text-xs font-extrabold px-2.5 py-1.5">
+                                          ⚠ 전일 대비 +{diff.toFixed(2)} — 차이가 큽니다 (3 이상). 값을 다시 확인하세요.
+                                        </div>
+                                      )}
                                     </>
                                   );
                                 })()}
