@@ -103,6 +103,25 @@
     // 일반용 자동 소수점: 숫자만 입력하면 끝에서 2번째에 소수점 자동 삽입
     // - 점이 이미 있고 소수 2자리 이하이면 그대로 둠 (소수만 입력 / 앞자리 자유 수정)
     // - 지울 때는 자동 재배열 없이 지운 그대로 유지
+    // 입력 단계 처리: 정한 자리수(n)까지는 끝자리로 보고 전체 값으로 완성하고,
+    // 그보다 더 입력하면 처음부터 입력한 숫자 그대로(전체 값)로 본다.
+    function tailStep(store, key, raw, old, prevVal, n, convert) {
+      raw = String(raw ?? '');
+      old = String(old ?? '');
+      const rec = store[key];
+      let typed = null;
+      if (isValidNum(prevVal)) {
+        if (rec && rec.shown === old && raw.length > old.length && raw.startsWith(old) && /^\d+$/.test(raw.slice(old.length))) {
+          typed = rec.typed + raw.slice(old.length);              // 방금 만든 값 뒤에 이어서 입력 -> 처음부터 친 숫자로 이어감
+        } else if (/^\d+$/.test(raw) && raw.length >= old.length && (old === '' || old.length < n)) {
+          typed = raw;                                            // 빈 칸/짧은 값에서 새로 입력
+        }
+      }
+      if (typed === null) { store[key] = null; return { handled: false }; }
+      const value = typed.length === n ? (convert(typed) ?? typed) : typed;
+      store[key] = { typed, shown: value };
+      return { handled: true, value };
+    }
     // 끝 n자리만 입력 -> 전일값 기준 전체 값으로 완성 (정수 계량기용: 산업전기·지하수)
     function autoTailInt(raw, oldVal, prevVal, nDigits) {
       if (!isValidNum(prevVal)) return raw;
@@ -421,7 +440,111 @@
     // =========================================================================
     // 4. 일일 사용량 & 누적 계산 엔진
     // =========================================================================
-    function computeWaterForDate(workspace, ymd) {
+    // =========================================================================
+    // 테스트 페이지(1.html) 비밀번호 잠금
+    //  - 주소가 /1 또는 /1.html 일 때만 동작, 정식 페이지(index.html)에는 영향 없음
+    //  - 비밀번호를 맞추면 이 탭을 닫기 전까지(sessionStorage) 다시 묻지 않음
+    // =========================================================================
+    const TEST_PASSWORD = '1234'; // ← 테스트 페이지 비밀번호 (원하는 값으로 바꾸세요)
+    const TEST_UNLOCK_KEY = 'gumchim_test_unlocked';
+    const IS_TEST_PAGE = /\/1(\.html)?$/.test(window.location.pathname);
+
+    function TestGate({ children }) {
+      const [unlocked, setUnlocked] = useState(() => {
+        if (!IS_TEST_PAGE) return true;
+        try { return sessionStorage.getItem(TEST_UNLOCK_KEY) === '1'; } catch (e) { return false; }
+      });
+      const [pw, setPw] = useState('');
+      const [err, setErr] = useState('');
+      if (unlocked) return children;
+      const submit = (e) => {
+        e.preventDefault();
+        if (pw === TEST_PASSWORD) {
+          try { sessionStorage.setItem(TEST_UNLOCK_KEY, '1'); } catch (er) {}
+          setUnlocked(true);
+        } else {
+          setErr('비밀번호가 맞지 않습니다.');
+          setPw('');
+        }
+      };
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+          <form onSubmit={submit} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-6">
+            <h1 className="text-lg font-extrabold text-slate-900">🧪 테스트 버전</h1>
+            <p className="text-sm text-slate-600 mt-1">테스트 페이지에 들어가려면 비밀번호를 입력하세요.</p>
+            <input
+              type="password"
+              autoFocus
+              autoComplete="off"
+              value={pw}
+              onChange={(e) => { setPw(e.target.value); setErr(''); }}
+              placeholder="비밀번호"
+              className="mt-4 w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400"
+            />
+            {err && <p className="text-xs text-rose-600 font-bold mt-2">{err}</p>}
+            <div className="flex gap-2 mt-4">
+              <a href="./" className="flex-1 text-center px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold">← 정식 버전</a>
+              <button type="submit" className="flex-1 px-3 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-bold">입장</button>
+            </div>
+          </form>
+        </div>
+      );
+    }
+
+    // 한셀/엑셀에서 복사한 텍스트(탭·줄바꿈 구분)를 행×열 숫자 문자열 배열로 변환
+    function parseSheetPaste(text) {
+      const lines = String(text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '');
+      return lines.map((line) => {
+        const t = line.trim();
+        let cells;
+        if (line.includes('\t')) cells = line.split('\t');
+        else if (t.split(/\s+/).length > 1) cells = t.split(/\s+/);
+        else {
+          const parts = t.split(',');
+          cells = parts.length === 3 && parts.every((p) => /^\s*\d+(\.\d+)?\s*$/.test(p)) ? parts : [t];
+        }
+        return cells.map((c) => {
+          const v = c.replace(/[,\s]/g, '');
+          return /^\d+(\.\d+)?$/.test(v) ? v : '';
+        });
+      });
+    }
+
+    // 일일검침 시트표의 '금일' 칸: 값이 있으면 표시, 비어 있으면 직접 입력 / 붙여넣기 가능
+    function SheetInputCell({ value, fmt, onSave, onPaste }) {
+      const [draft, setDraft] = useState('');
+      if (isValidNum(value)) return <>{fmt(value)}</>;
+      return (
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={draft}
+          placeholder="입력"
+          onChange={(e) => setDraft(e.target.value.replace(/[^0-9.]/g, ''))}
+          onPaste={(e) => {
+            const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+            const rows = parseSheetPaste(txt);
+            if (rows.length === 0 || (rows.length === 1 && rows[0].length === 1)) return; // 한 칸 붙여넣기는 기본 동작
+            e.preventDefault();
+            onPaste(rows);
+          }}
+          onBlur={() => { if (isValidNum(draft)) onSave(draft); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          className="w-full min-w-[4.5rem] px-1.5 py-1 rounded border border-amber-300 bg-amber-50 text-right font-mono text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+        />
+      );
+    }
+
+    // 전일 대신 쓴 최근값의 날짜 표기 (예: '11/2')
+    function prevRefLabel(ref) {
+      if (!ref) return '최근';
+      if (ref === 'base') return '기준값';
+      return `${Number(ref.slice(5, 7))}/${Number(ref.slice(8, 10))}`;
+    }
+    const NO_PREV_NOTICE = '전날 값이 없어 표시되지 않습니다';
+
+    function computeWaterForDate(workspace, ymd, opts) {
       const cycleYm = getWaterCycleMonthForDate(ymd);
       const cycleMonthObj = workspace.months?.[cycleYm];
       const currVal = workspace.waterByDate?.[ymd];
@@ -429,8 +552,26 @@
       const dayOfMonth = Number(ymd.slice(8, 10));
 
       let prevVal = workspace.waterByDate?.[prevYmd];
+      let prevExact = isValidNum(prevVal);
+      let prevRef = prevYmd;
       if (dayOfMonth === 15 && !isValidNum(prevVal)) {
         prevVal = cycleMonthObj?.base?.waterDay15Prev;
+        prevExact = isValidNum(prevVal);
+        prevRef = 'base';
+      }
+      // [최근값 사용] 전일 지침이 없으면 가장 최근에 입력된 지침을 기준으로 사용 (검침 입력용)
+      if (opts && opts.recent && !isValidNum(prevVal)) {
+        prevRef = '';
+        let y = prevYmd;
+        for (let n = 0; n < 62; n++) {
+          y = shiftDateYMD(y, -1);
+          const v = workspace.waterByDate?.[y];
+          if (isValidNum(v)) { prevVal = v; prevRef = y; break; }
+        }
+        if (!isValidNum(prevVal) && isValidNum(cycleMonthObj?.base?.waterDay15Prev)) {
+          prevVal = cycleMonthObj.base.waterDay15Prev;
+          prevRef = 'base';
+        }
       }
       const cumBase = isValidNum(cycleMonthObj?.base?.waterCumBase)
         ? Number(cycleMonthObj.base.waterCumBase)
@@ -443,13 +584,29 @@
         cycleYm,
         curr: isValidNum(currVal) ? Number(currVal) : null,
         prev: isValidNum(prevVal) ? Number(prevVal) : null,
+        prevExact,
+        prevRef,
         cumBase,
         daily: calcSimpleDiff(currVal, prevVal),
         cum: calcSimpleDiff(currVal, cumBase),
       };
     }
 
-    function computeDayMetrics(workspace, ym, dayNum) {
+    // 전일 값이 없을 때: 거슬러 올라가며 가장 최근에 3값이 모두 입력된 검침(산업 'ind' / 일반 'gen')을 찾음
+    function findRecentElectricPrev(workspace, ym, dayNum, kind) {
+      let ymd = shiftDateYMD(`${ym}-${String(dayNum).padStart(2, '0')}`, -1);
+      for (let n = 0; n < 62; n++) {
+        const e = workspace.months?.[ymd.slice(0, 7)]?.days?.[String(Number(ymd.slice(8, 10)))];
+        const arr = e && e[kind];
+        if (arr && arr.every(isValidNum)) return { arr, ymd };
+        ymd = shiftDateYMD(ymd, -1);
+      }
+      const base = workspace.months?.[ym]?.base?.[kind];
+      if (base && base.every(isValidNum)) return { arr: base, ymd: 'base' };
+      return null;
+    }
+
+    function computeDayMetrics(workspace, ym, dayNum, opts) {
       const monthObj = workspace.months?.[ym];
       if (!monthObj) return null;
 
@@ -464,8 +621,25 @@
       const baseGen = monthObj.base.gen || ['', '', ''];
       const currInd = currEntry?.ind || ['', '', ''];
       const currGen = currEntry?.gen || ['', '', ''];
-      const prevInd = prevEntry?.ind || ['', '', ''];
-      const prevGen = prevEntry?.gen || ['', '', ''];
+      let prevInd = prevEntry?.ind || ['', '', ''];
+      let prevGen = prevEntry?.gen || ['', '', ''];
+      // 전날 값이 실제로 있는지 (수기 표 안내문구 표시용)
+      const prevIndExact = prevInd.every(isValidNum);
+      const prevGenExact = prevGen.every(isValidNum);
+      const prevDayRef = dayNum === 1 ? 'base' : shiftDateYMD(`${ym}-${String(dayNum).padStart(2, '0')}`, -1);
+      let prevIndRef = prevIndExact ? prevDayRef : '';
+      let prevGenRef = prevGenExact ? prevDayRef : '';
+      // [최근값 사용] 전일 값이 없으면 가장 최근 입력값을 기준(전값)으로 사용 (검침 입력용)
+      if (opts && opts.recent) {
+        if (!prevIndExact) {
+          const r = findRecentElectricPrev(workspace, ym, dayNum, 'ind');
+          if (r) { prevInd = r.arr; prevIndRef = r.ymd; }
+        }
+        if (!prevGenExact) {
+          const r = findRecentElectricPrev(workspace, ym, dayNum, 'gen');
+          if (r) { prevGen = r.arr; prevGenRef = r.ymd; }
+        }
+      }
 
       const hasCurrInd = currInd.every(isValidNum);
       const hasPrevInd = prevInd.every(isValidNum);
@@ -503,12 +677,16 @@
         : null;
 
       const ymd = `${ym}-${String(dayNum).padStart(2, '0')}`;
-      const waterStats = computeWaterForDate(workspace, ymd);
+      const waterStats = computeWaterForDate(workspace, ymd, opts);
 
       return {
         ym,
         dayNum,
         ymd,
+        prevIndExact,
+        prevGenExact,
+        prevIndRef,
+        prevGenRef,
         hasElectricSaved: hasFullSavedElectric,
         hasAnySaved: hasAnySavedElectric || waterStats.curr !== null,
         currInd,
@@ -1253,7 +1431,8 @@
       const [formGen, setFormGen] = useState(['', '', '']);
       const [formWater, setFormWater] = useState('');
       const [genFixed, setGenFixed] = useState(['', '', '']);   // 일반용: 정수부 고정값(소수만 입력 모드)
-      const [genTail, setGenTail] = useState(['', '', '']);   // 일반용: 뒤 3자리 입력창에 입력 중인 숫자
+      const [genTail, setGenTail] = useState(['', '', '']);   // (미사용)
+      const tailStoreRef = useRef({});                         // 끝자리 입력 중인 숫자 기록
       const [waterFixed, setWaterFixed] = useState(null);       // 지하수: 앞자리 고정값(십의 자리부터 입력 모드)
       const [indSel, setIndSel] = useState([[], [], []]);            // 산업용: 선택한 더하기 값(칸별)
       const [tempSlot, setTempSlot] = useState(0);
@@ -1549,7 +1728,7 @@
       }, [syncCode, selectedYm, selectedDay, workspace]);
 
       const savedDayMetrics = useMemo(
-        () => computeDayMetrics(workspace, selectedYm, selectedDay),
+        () => computeDayMetrics(workspace, selectedYm, selectedDay, { recent: true }),
         [workspace, selectedYm, selectedDay]
       );
 
@@ -1575,7 +1754,8 @@
         return computeDayMetrics(
           { ...workspace, months: tempMonths, waterByDate: tempWater },
           selectedYm,
-          selectedDay
+          selectedDay,
+          { recent: true }
         );
       }, [workspace, selectedYm, selectedDay, formInd, formGen, formWater]);
 
@@ -1658,6 +1838,144 @@
               : `${partLabel} 저장 완료 · 남은 파트: ${missing.join(', ')}`
           );
         }
+      };
+
+      // ----- 조회 분석 > 일일검침 시트표에서 직접 입력/붙여넣기 (빈 칸만 채움) -----
+      const saveSheetEntries = async (updates) => {
+        if (!updates || updates.length === 0) return;
+        const ym = selectedYm;
+        const mNum = Number(ym.slice(5));
+        const cur = workspaceRef.current;
+        const baseDays = cur.months?.[ym]?.days || {};
+        const changed = {};
+        const patchDays = {};
+        let filled = 0;
+        let skipped = 0;
+        updates.forEach(({ day, kind, vals }) => {
+          const key = String(day);
+          const e = changed[key] || baseDays[key] || {};
+          const entry = { ind: [...(e.ind || ['', '', ''])], gen: [...(e.gen || ['', '', ''])] };
+          let touched = false;
+          vals.forEach((v, i) => {
+            if (!isValidNum(v)) return;
+            if (isValidNum(entry[kind][i])) { skipped += 1; return; }
+            entry[kind][i] = Number(v);
+            filled += 1;
+            touched = true;
+          });
+          if (touched) {
+            changed[key] = entry;
+            patchDays[`${ym}-${String(day).padStart(2, '0')}`] = { ind: entry.ind, gen: entry.gen, savedAt: Date.now() };
+          }
+        });
+        if (filled === 0) {
+          showToastMsg(skipped > 0 ? '이미 입력된 칸입니다. 수정은 [검침창]에서 해주세요.' : '붙여넣을 숫자를 찾지 못했습니다.', 'warn');
+          return;
+        }
+        setWorkspace((prev) => {
+          const currMonth = prev.months?.[ym] || createEmptyMonthStruct();
+          const updated = ensureMonthAndCarryover(
+            { ...prev, months: { ...(prev.months || {}), [ym]: { ...currMonth, days: { ...(currMonth.days || {}), ...changed } } } },
+            ym
+          );
+          workspaceRef.current = updated;
+          return updated;
+        });
+        const ok = await saveCloudPatch({ dayEntries: patchDays }, { summaryNote: `${mNum}월 시트표 입력 (${Object.keys(changed).length}일)` });
+        if (ok) showToastMsg(`${filled}칸 입력 완료${skipped > 0 ? ` · 이미 입력된 ${skipped}칸은 그대로 두었습니다` : ''}`);
+      };
+      const saveSheetCell = (day, kind, idx, v) => {
+        const vals = ['', '', ''];
+        vals[idx] = v;
+        return saveSheetEntries([{ day, kind, vals }]);
+      };
+      const pasteSheetRows = (day, kind, startIdx, rows) => {
+        const maxD = getDaysInMonth(selectedYm);
+        const updates = [];
+        rows.forEach((cells, r) => {
+          if (day + r > maxD) return;
+          const vals = ['', '', ''];
+          cells.forEach((c, k) => { if (startIdx + k < 3) vals[startIdx + k] = c; });
+          updates.push({ day: day + r, kind, vals });
+        });
+        return saveSheetEntries(updates);
+      };
+
+      // ----- 조회 분석에서 검침 기록 삭제 -----
+      const deleteElectricRecord = async (day, scope) => {
+        const ym = selectedYm;
+        const mNum = Number(ym.slice(5));
+        const ymd = `${ym}-${String(day).padStart(2, '0')}`;
+        const e = workspaceRef.current.months?.[ym]?.days?.[String(day)] || {};
+        const nextInd = scope === 'gen' ? e.ind || ['', '', ''] : ['', '', ''];
+        const nextGen = scope === 'ind' ? e.gen || ['', '', ''] : ['', '', ''];
+        const hasElec = nextInd.some(isValidNum) || nextGen.some(isValidNum);
+        const label = scope === 'ind' ? '산업용' : scope === 'gen' ? '일반용' : '전기 전체';
+        setConfirmDialog(null);
+        setWorkspace((prev) => {
+          const currMonth = prev.months?.[ym] || createEmptyMonthStruct();
+          const nextDays = { ...(currMonth.days || {}) };
+          if (hasElec) nextDays[String(day)] = { ind: nextInd, gen: nextGen };
+          else delete nextDays[String(day)];
+          const updated = ensureMonthAndCarryover(
+            { ...prev, months: { ...(prev.months || {}), [ym]: { ...currMonth, days: nextDays } } },
+            ym
+          );
+          workspaceRef.current = updated;
+          return updated;
+        });
+        const ok = await saveCloudPatch(
+          { dayEntries: { [ymd]: hasElec ? { ind: nextInd, gen: nextGen, savedAt: Date.now() } : { deleted: true } } },
+          { summaryNote: `${mNum}월 ${day}일 ${label} 삭제` }
+        );
+        if (ok) showToastMsg(`${mNum}월 ${day}일 ${label} 검침 기록을 삭제했습니다.`);
+      };
+
+      const requestDeleteElectric = (day) => {
+        const e = workspaceRef.current.months?.[selectedYm]?.days?.[String(day)] || {};
+        const hasInd = (e.ind || []).some(isValidNum);
+        const hasGen = (e.gen || []).some(isValidNum);
+        if (!hasInd && !hasGen) return;
+        const mNum = Number(selectedYm.slice(5));
+        const actions = [];
+        if (hasInd && hasGen) {
+          actions.push({ label: '산업용만 삭제', onClick: () => deleteElectricRecord(day, 'ind') });
+          actions.push({ label: '일반용만 삭제', onClick: () => deleteElectricRecord(day, 'gen') });
+          actions.push({ label: '전기 전체 삭제', tone: 'danger', onClick: () => deleteElectricRecord(day, 'all') });
+        } else {
+          const scope = hasInd ? 'ind' : 'gen';
+          actions.push({ label: hasInd ? '산업용 삭제' : '일반용 삭제', tone: 'danger', onClick: () => deleteElectricRecord(day, scope) });
+        }
+        setConfirmDialog({
+          title: `${mNum}월 ${day}일 검침 기록 삭제`,
+          message: '삭제할 범위를 선택하세요. 지하수 기록은 그대로 유지되며, 삭제한 기록은 되돌릴 수 없습니다. (필요하면 먼저 백업 스냅샷을 만들어 두세요)',
+          actions,
+        });
+      };
+
+      const requestDeleteWater = (ymd) => {
+        setConfirmDialog({
+          title: `${ymd} 지하수 기록 삭제`,
+          message: '이 날짜의 지하수 지침을 삭제합니다. 삭제한 기록은 되돌릴 수 없습니다.',
+          actions: [
+            {
+              label: '삭제',
+              tone: 'danger',
+              onClick: async () => {
+                setConfirmDialog(null);
+                setWorkspace((prev) => {
+                  const nw = { ...(prev.waterByDate || {}) };
+                  delete nw[ymd];
+                  const updated = ensureMonthAndCarryover({ ...prev, waterByDate: nw }, selectedYm);
+                  workspaceRef.current = updated;
+                  return updated;
+                });
+                const ok = await saveCloudPatch({ waterEntries: { [ymd]: null } }, { summaryNote: `${ymd} 지하수 삭제` });
+                if (ok) showToastMsg(`${ymd} 지하수 기록을 삭제했습니다.`);
+              },
+            },
+          ],
+        });
       };
 
       // ----- 변압기 온도 -----
@@ -1838,8 +2156,8 @@
             fmtDec2Plain(metrics.currGen[2]),
             '',
           ],
-          ['전일', fmtIntComma(metrics.indPrevSum), fmtDec2Plain(metrics.prevGen[0]), fmtDec2Plain(metrics.prevGen[1]), fmtDec2Plain(metrics.prevGen[2]), ''],
-          ['일사용', fmtIntComma(metrics.indDailySum), fmtDec2Plain(metrics.genDaily[0]), fmtDec2Plain(metrics.genDaily[1]), fmtDec2Plain(metrics.genDaily[2]), fmtDec2Comma(metrics.genDailyTotal)],
+          ['전일', metrics.prevIndExact === false ? '전날값 없음' : fmtIntComma(metrics.indPrevSum), ...(metrics.prevGenExact === false ? ['전날값 없음', '', ''] : [fmtDec2Plain(metrics.prevGen[0]), fmtDec2Plain(metrics.prevGen[1]), fmtDec2Plain(metrics.prevGen[2])]), ''],
+          ['일사용', metrics.prevIndExact === false ? '전날값 없음' : fmtIntComma(metrics.indDailySum), ...(metrics.prevGenExact === false ? ['전날값 없음', '', '', ''] : [fmtDec2Plain(metrics.genDaily[0]), fmtDec2Plain(metrics.genDaily[1]), fmtDec2Plain(metrics.genDaily[2]), fmtDec2Comma(metrics.genDailyTotal)])],
           ['월누적', fmtIntComma(metrics.indCumSum), fmtDec2Plain(metrics.genCum[0]), fmtDec2Plain(metrics.genCum[1]), fmtDec2Plain(metrics.genCum[2]), fmtDec2Comma(metrics.genCumTotal)],
         ];
         const blocks = [mainRows];
@@ -1847,7 +2165,7 @@
           const w = metrics.water;
           blocks.push([
             ['물(톤)', '금일 지침', '전일 지침', '일사용', '누적(15일 기준)'],
-            ['물', w.curr !== null ? fmtIntComma(w.curr) : '', w.prev !== null ? fmtIntComma(w.prev) : '', w.daily !== null ? w.daily : '', w.cum !== null ? fmtIntComma(w.cum) : ''],
+            ['물', w.curr !== null ? fmtIntComma(w.curr) : '', w.prevExact === false ? '전날값 없음' : (w.prev !== null ? fmtIntComma(w.prev) : ''), w.prevExact === false ? '전날값 없음' : (w.daily !== null ? w.daily : ''), w.cum !== null ? fmtIntComma(w.cum) : ''],
           ]);
         }
         const tRaw = workspace.tempByDate?.[metrics.ymd];
@@ -2436,9 +2754,10 @@
                               전일
                             </td>
                             <td className="border border-slate-300 px-3 py-3 text-right">
-                              {fmtIntComma(savedDayMetrics.indPrevSum)}
+                              {savedDayMetrics.prevIndExact ? fmtIntComma(savedDayMetrics.indPrevSum) : <span className="text-xs sm:text-sm font-sans font-bold text-rose-600">전날 값 없음</span>}
                             </td>
-                            <td className="border border-slate-300 px-3 py-3 text-right">
+                            {savedDayMetrics.prevGenExact ? (<>
+<td className="border border-slate-300 px-3 py-3 text-right">
                               {isValidNum(savedDayMetrics.prevGen[0]) ? fmtDec2Plain(savedDayMetrics.prevGen[0]) : '-'}
                             </td>
                             <td className="border border-slate-300 px-3 py-3 text-right">
@@ -2447,6 +2766,7 @@
                             <td className="border border-slate-300 px-3 py-3 text-right">
                               {isValidNum(savedDayMetrics.prevGen[2]) ? fmtDec2Plain(savedDayMetrics.prevGen[2]) : '-'}
                             </td>
+</>) : (<td colSpan={3} className="border border-slate-300 px-3 py-3 text-center text-xs sm:text-sm font-sans font-bold text-rose-600 bg-rose-50/60">{NO_PREV_NOTICE}</td>)}
                             <td className="border border-slate-300 px-3 py-3 text-center bg-slate-50/70" />
                           </tr>
 
@@ -2455,9 +2775,10 @@
                               일사용
                             </td>
                             <td className="border border-slate-300 px-3 py-3 text-right text-indigo-700 text-base sm:text-xl font-extrabold">
-                              {fmtIntComma(savedDayMetrics.indDailySum)}
+                              {savedDayMetrics.prevIndExact ? fmtIntComma(savedDayMetrics.indDailySum) : <span className="text-xs sm:text-sm font-sans font-bold text-rose-600">전날 값 없음</span>}
                             </td>
-                            <td className="border border-slate-300 px-3 py-3 text-right text-blue-700 text-base sm:text-xl font-extrabold">
+                            {savedDayMetrics.prevGenExact ? (<>
+<td className="border border-slate-300 px-3 py-3 text-right text-blue-700 text-base sm:text-xl font-extrabold">
                               {fmtDec2Plain(savedDayMetrics.genDaily[0])}
                             </td>
                             <td className="border border-slate-300 px-3 py-3 text-right text-blue-700 text-base sm:text-xl font-extrabold">
@@ -2469,6 +2790,7 @@
                             <td className="border border-slate-300 px-3 py-3 text-right text-rose-700 bg-amber-100/70 text-base sm:text-xl font-extrabold">
                               {fmtDec2Comma(savedDayMetrics.genDailyTotal)}
                             </td>
+</>) : (<td colSpan={4} className="border border-slate-300 px-3 py-3 text-center text-xs sm:text-sm font-sans font-bold text-rose-600 bg-rose-50/60">{NO_PREV_NOTICE}</td>)}
                           </tr>
 
                           <tr className="bg-blue-50/50 text-slate-900">
@@ -2508,8 +2830,8 @@
                           <tr>
                             <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-sky-50 text-sky-800">물</td>
                             <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl text-sky-900">{savedDayMetrics.water.curr !== null ? fmtIntComma(savedDayMetrics.water.curr) : '-'}</td>
-                            <td className="border border-slate-300 px-3 py-2.5 text-center text-slate-600">{savedDayMetrics.water.prev !== null ? fmtIntComma(savedDayMetrics.water.prev) : '-'}</td>
-                            <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl text-blue-700">{savedDayMetrics.water.daily !== null ? savedDayMetrics.water.daily : '-'}</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-slate-600">{savedDayMetrics.water.prevExact ? fmtIntComma(savedDayMetrics.water.prev) : <span className="text-xs font-sans font-bold text-rose-600">전날 값 없음</span>}</td>
+                            <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl text-blue-700">{savedDayMetrics.water.prevExact && savedDayMetrics.water.daily !== null ? savedDayMetrics.water.daily : (savedDayMetrics.water.prevExact ? '-' : <span className="text-xs font-sans font-bold text-rose-600">전날 값 없음</span>)}</td>
                             <td className="border border-slate-300 px-3 py-2.5 text-center text-slate-600">{savedDayMetrics.water.cum !== null ? fmtIntComma(savedDayMetrics.water.cum) : '-'}</td>
                           </tr>
                         </tbody>
@@ -2573,7 +2895,7 @@
                         </div>
                         <div>
                           <strong>지하수 ({savedDayMetrics.ymd}):</strong> 지침 {fmtIntComma(savedDayMetrics.water.curr)}톤
-                          (전일 {fmtIntComma(savedDayMetrics.water.prev)}톤 · 주기누적{' '}
+                          ({savedDayMetrics.water.prevExact ? `전일 ${fmtIntComma(savedDayMetrics.water.prev)}톤` : '전날 값 없음'} · 주기누적{' '}
                           <span className="text-sky-700 font-bold">{fmtIntComma(savedDayMetrics.water.cum)}톤</span>)
                         </div>
                       </div>
@@ -2636,7 +2958,7 @@
                                       }}
                                       className="px-2 py-1 -my-1 rounded-lg bg-white border border-dashed border-slate-400 text-slate-700 hover:bg-slate-100 active:scale-95 disabled:opacity-40"
                                     >
-                                      전일: <strong>{isValidNum(prevVal) ? prevVal : '-'}</strong> ⬇
+                                      {livePreviewMetrics?.prevIndExact === false ? `최근(${prevRefLabel(livePreviewMetrics?.prevIndRef)})` : '전일'}: <strong>{isValidNum(prevVal) ? prevVal : '-'}</strong> ⬇
                                     </button>
                                     {diffVal !== null && (
                                       <span className={`ml-2 font-bold ${isLower ? 'text-rose-600' : 'text-indigo-700'}`}>
@@ -2653,7 +2975,9 @@
                                   onChange={(e) => {
                                     isDirtyInputRef.current = true;
                                     const next = [...formInd];
-                                    next[idx] = autoTailInt(cleanNumericInput(e.target.value), formInd[idx], prevVal, 2);
+                                    const rawInd = cleanNumericInput(e.target.value);
+                                    const stInd = tailStep(tailStoreRef.current, 'ind' + idx, rawInd, formInd[idx], prevVal, 2, (d) => autoTailInt(d, '', prevVal, 2));
+                                    next[idx] = stInd.handled ? stInd.value : rawInd;
                                     setFormInd(next);
                                   }}
                                   placeholder={isValidNum(prevVal) ? `끝 2자리만 입력 (전일 ${prevVal})` : '지침 입력'}
@@ -2685,22 +3009,7 @@
                               배수 ×720 (소수 둘째자리 정밀 반올림)
                             </span>
                             <h3 className="text-base font-extrabold text-slate-900 mt-1">2. 일반용 전기 검침</h3>
-                            <div className="mt-1 text-[11px] font-extrabold text-blue-700">✏️ 끝 3자리만 입력 (예: 전일 1191.65 → 356 입력 → 1193.56)</div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                isDirtyInputRef.current = true;
-                                const pg = livePreviewMetrics?.prevGen || [];
-                                setFormGen([0, 1, 2].map((i) => (isValidNum(pg[i]) ? Number(pg[i]).toFixed(2) : formGen[i])));
-                                setTimeout(() => {
-                                  const el = document.getElementById('gen-in-0');
-                                  if (el) el.focus();
-                                }, 0);
-                              }}
-                              className="mt-1.5 px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 text-xs font-extrabold hover:bg-blue-100"
-                            >
-                              ⬇ 3칸 전일값 모두 가져오기
-                            </button>
+                            <div className="mt-1 text-[11px] font-extrabold text-blue-700">✏️ 끝 3자리만 입력 (예: 전일 1191.65 → 356 또는 3.56 입력 → 1193.56)</div>
                           </div>
                           <div className="text-right text-xs text-slate-500">
                             <div className="font-bold text-blue-700">
@@ -2748,7 +3057,7 @@
                                       }}
                                       className="px-2 py-1 -my-1 rounded-lg bg-white border border-dashed border-slate-400 text-slate-700 hover:bg-slate-100 active:scale-95 disabled:opacity-40"
                                     >
-                                      전일: <strong>{isValidNum(prevVal) ? Number(prevVal).toFixed(2) : '-'}</strong> ⬇
+                                      {livePreviewMetrics?.prevGenExact === false ? `최근(${prevRefLabel(livePreviewMetrics?.prevGenRef)})` : '전일'}: <strong>{isValidNum(prevVal) ? Number(prevVal).toFixed(2) : '-'}</strong> ⬇
                                     </button>
                                     {usageVal !== null && (
                                       <span className={`ml-2 font-bold ${isLower ? 'text-rose-600' : 'text-blue-700'}`}>
@@ -2766,8 +3075,17 @@
                                   onChange={(e) => {
                                     isDirtyInputRef.current = true;
                                     const next = [...formGen];
-                                    const conv = autoTailGen(e.target.value, formGen[idx], prevVal);
-                                    next[idx] = conv !== null ? conv : formatGenInput(e.target.value, genFixed[idx], formGen[idx]);
+                                    const rawGen = e.target.value;
+                                    const mDot = /^(\d)\.(\d{2})$/.exec(rawGen);   // 3.12 처럼 소수점을 찍어도 끝 3자리로 보고 완성
+                                    const stG = mDot ? { handled: false } : tailStep(tailStoreRef.current, 'gen' + idx, rawGen, formGen[idx], prevVal, 3, (d) => autoTailGen(d, '', prevVal));
+                                    if (mDot && isValidNum(prevVal)) {
+                                      tailStoreRef.current['gen' + idx] = null;
+                                      next[idx] = autoTailGen(mDot[1] + mDot[2], '', prevVal) ?? formatGenInput(rawGen, genFixed[idx], formGen[idx]);
+                                    } else if (stG.handled) {
+                                      next[idx] = /^\d{4,}$/.test(stG.value) ? formatGenInput(stG.value, genFixed[idx], '') : stG.value;
+                                    } else {
+                                      next[idx] = formatGenInput(rawGen, genFixed[idx], formGen[idx]);
+                                    }
                                     setFormGen(next);
                                   }}
                                   placeholder={isValidNum(prevVal) ? `끝 3자리만 입력 (전일 ${Number(prevVal).toFixed(2)})` : '숫자만 입력 (소수점 자동)'}
@@ -2845,7 +3163,7 @@
                                   }}
                                   className="px-2 py-1 -my-1 rounded-lg bg-white border border-dashed border-slate-400 text-slate-700 hover:bg-slate-100 active:scale-95 disabled:opacity-40"
                                 >
-                                  전일: <strong>{fmtIntComma(livePreviewMetrics?.water.prev)}</strong> ⬇
+                                  {livePreviewMetrics?.water?.prevExact === false ? `최근(${prevRefLabel(livePreviewMetrics?.water?.prevRef)})` : '전일'}: <strong>{fmtIntComma(livePreviewMetrics?.water.prev)}</strong> ⬇
                                 </button>
                               </span>
                             </div>
@@ -2859,7 +3177,9 @@
                                 isDirtyInputRef.current = true;
                                 const raw = cleanNumericInput(e.target.value);
                                 setWaterFixed(null);
-                                setFormWater(autoTailInt(raw, formWater, livePreviewMetrics?.water?.prev, 2));
+                                const wPrevIn = livePreviewMetrics?.water?.prev;
+                                const stW = tailStep(tailStoreRef.current, 'water', raw, formWater, wPrevIn, 2, (d) => autoTailInt(d, '', wPrevIn, 2));
+                                setFormWater(stW.handled ? stW.value : raw);
                               }}
                               placeholder={
                                 livePreviewMetrics?.water.prev !== null
@@ -3228,7 +3548,7 @@
                       지하수 주기 시트 ({selMonthNum}/15 ~ 익월14일)</button><button type='button' onClick={() => setSheetSubView('analytics')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'analytics' ? 'bg-violet-700 text-white' : 'bg-violet-50 text-violet-800'}`}>📈 추이·분석
                     </button><button type='button' onClick={() => setSheetSubView('aiDaily')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'aiDaily' ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-800'}`}>🤖 AI 하루 분석</button>
                   </div>
-                  <div className="text-xs text-slate-500">※ 일자 행 클릭 시 해당일 검침 화면으로 이동합니다.</div>
+                  <div className="text-xs text-slate-500">※ 금일 줄의 빈 칸(노란 입력칸)에 바로 입력하거나, 한셀에서 3칸을 복사해 첫 칸에 붙여넣을 수 있습니다. (여러 줄을 복사하면 다음 날짜로 이어서 입력, 이미 입력된 칸은 유지) 기록 삭제는 일자 칸의 [🗑 삭제] 버튼을 사용하세요.</div>
                 </div>
 
                 {sheetSubView === 'electric4' && (
@@ -3254,15 +3574,7 @@
                             const m = computeDayMetrics(workspace, selectedYm, d);
                             return (
                               <React.Fragment key={d}>
-                                <tr
-                                  onClick={() => {
-                                    isDirtyInputRef.current = false;
-                                    isManualEditUnlockedRef.current = false;
-                                    setSelectedDay(d);
-                                    setActiveTab('input');
-                                  }}
-                                  className="cursor-pointer hover:bg-blue-50/50 bg-white"
-                                >
+                                <tr className="bg-white">
                                   <td
                                     rowSpan={4}
                                     className="border border-slate-300 px-2 py-2 text-center font-sans font-extrabold bg-slate-50 align-middle"
@@ -3273,15 +3585,36 @@
                                         완료
                                       </span>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        isDirtyInputRef.current = false;
+                                        isManualEditUnlockedRef.current = false;
+                                        setSelectedDay(d);
+                                        setActiveTab('input');
+                                      }}
+                                      className="mt-1 block mx-auto px-1.5 py-0.5 text-[10px] rounded border border-slate-300 text-slate-600 hover:bg-slate-100 font-sans"
+                                    >
+                                      검침창 ›
+                                    </button>
+                                    {(m.currInd.some(isValidNum) || m.currGen.some(isValidNum)) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => requestDeleteElectric(d)}
+                                        className="mt-1 block mx-auto px-1.5 py-0.5 text-[10px] rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-sans"
+                                      >
+                                        🗑 삭제
+                                      </button>
+                                    )}
                                   </td>
                                   <td className="border border-slate-200 px-2 py-1 text-center font-sans font-bold">금일</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currInd[0]) ? fmtIntComma(m.currInd[0]) : '-'}</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currInd[1]) ? fmtIntComma(m.currInd[1]) : '-'}</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currInd[2]) ? fmtIntComma(m.currInd[2]) : '-'}</td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currInd[0]} fmt={fmtIntComma} onSave={(v) => saveSheetCell(d, 'ind', 0, v)} onPaste={(rows) => pasteSheetRows(d, 'ind', 0, rows)} /></td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currInd[1]} fmt={fmtIntComma} onSave={(v) => saveSheetCell(d, 'ind', 1, v)} onPaste={(rows) => pasteSheetRows(d, 'ind', 1, rows)} /></td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currInd[2]} fmt={fmtIntComma} onSave={(v) => saveSheetCell(d, 'ind', 2, v)} onPaste={(rows) => pasteSheetRows(d, 'ind', 2, rows)} /></td>
                                   <td className="border border-slate-200 px-2.5 py-1 text-right font-bold text-indigo-800 bg-indigo-50/40">{fmtIntComma(m.indCurrSum)}</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currGen[0]) ? fmtDec2Plain(m.currGen[0]) : '-'}</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currGen[1]) ? fmtDec2Plain(m.currGen[1]) : '-'}</td>
-                                  <td className="border border-slate-200 px-2.5 py-1 text-right">{isValidNum(m.currGen[2]) ? fmtDec2Plain(m.currGen[2]) : '-'}</td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currGen[0]} fmt={fmtDec2Plain} onSave={(v) => saveSheetCell(d, 'gen', 0, v)} onPaste={(rows) => pasteSheetRows(d, 'gen', 0, rows)} /></td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currGen[1]} fmt={fmtDec2Plain} onSave={(v) => saveSheetCell(d, 'gen', 1, v)} onPaste={(rows) => pasteSheetRows(d, 'gen', 1, rows)} /></td>
+                                  <td className="border border-slate-200 px-1.5 py-1 text-right"><SheetInputCell value={m.currGen[2]} fmt={fmtDec2Plain} onSave={(v) => saveSheetCell(d, 'gen', 2, v)} onPaste={(rows) => pasteSheetRows(d, 'gen', 2, rows)} /></td>
                                   <td className="border border-slate-200 px-2.5 py-1 text-center font-sans"></td>
                                 </tr>
                                 <tr className="text-slate-500 bg-white">
@@ -3356,6 +3689,7 @@
                             <th className="border border-sky-800 px-3 py-2.5 text-right">전일 지침</th>
                             <th className="border border-sky-800 px-3 py-2.5 text-right">일일 사용량 (톤)</th>
                             <th className="border border-sky-800 px-3 py-2.5 text-right">주기 월 누적 (톤)</th>
+                            <th className="border border-sky-800 px-3 py-2.5 text-center">관리</th>
                           </tr>
                         </thead>
                         <tbody className="font-mono">
@@ -3409,6 +3743,17 @@
                                 </td>
                                 <td className="border border-slate-200 px-3 py-2 text-right font-extrabold">
                                   {w.cum !== null ? `${fmtIntComma(w.cum)} 톤` : '-'}
+                                </td>
+                                <td className="border border-slate-200 px-2 py-1.5 text-center">
+                                  {w.curr !== null && (
+                                    <button
+                                      type="button"
+                                      onClick={() => requestDeleteWater(ymd)}
+                                      className="px-2 py-0.5 text-[11px] rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-sans"
+                                    >
+                                      🗑 삭제
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -3619,9 +3964,22 @@
                   <button type="button" onClick={() => setConfirmDialog(null)} className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold">
                     취소
                   </button>
-                  <button type="button" onClick={confirmDialog.onConfirm} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
-                    확인
-                  </button>
+                  {confirmDialog.actions ? (
+                    confirmDialog.actions.map((a) => (
+                      <button
+                        key={a.label}
+                        type="button"
+                        onClick={a.onClick}
+                        className={`px-4 py-2 rounded-xl text-white text-xs font-bold ${a.tone === 'danger' ? 'bg-rose-600' : 'bg-blue-600'}`}
+                      >
+                        {a.label}
+                      </button>
+                    ))
+                  ) : (
+                    <button type="button" onClick={confirmDialog.onConfirm} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+                      확인
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -5352,7 +5710,7 @@
     }
 
     const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(<App />);
+    root.render(<TestGate><App /></TestGate>);
   </script>
 </body>
 </html>
