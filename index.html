@@ -1339,7 +1339,7 @@
     const OUTDOOR_COORD = { lat: 35.2279, lon: 128.6811, name: '창원' };
 
     function emptyTemp() {
-      return { t200: ['', '', '', '', ''], t250: ['', '', '', '', ''], t600: ['', '', '', '', ''], out: ['', '', '', '', ''] };
+      return { t200: ['', '', '', '', ''], t250: ['', '', '', '', ''], t600: ['', '', '', '', ''], out: ['', '', '', '', ''], wx: ['', '', '', '', ''], rain: ['', '', '', '', ''], auto: ['', '', '', '', ''] };
     }
     function normTemp(e) {
       const base = emptyTemp();
@@ -1350,19 +1350,44 @@
           base[k][i] = isValidNum(v) ? String(v) : '';
         }
       });
+      for (let i = 0; i < 5; i++) {
+        const w = e.wx ? e.wx[i] : '';
+        base.wx[i] = typeof w === 'string' ? w : '';
+        const r = e.rain ? e.rain[i] : '';
+        base.rain[i] = isValidNum(r) ? String(r) : '';
+        base.auto[i] = e.auto && e.auto[i] === '1' ? '1' : '';
+      }
       return base;
+    }
+    // 날씨 기록 (시간대별): 맑음/흐림/비/눈, 비일 때 강우량(mm)
+    const TEMP_WX = ['맑음', '흐림', '비', '눈'];
+    const TEMP_WX_ICON = { 맑음: '☀️', 흐림: '☁️', 비: '🌧️', 눈: '❄️' };
+    function tempHasData(t) {
+      if (!t) return false;
+      return ['t200', 't250', 't600', 'out', 'rain'].some((k) => (t[k] || []).some(isValidNum)) || (t.wx || []).some(Boolean);
+    }
+    function tempHasWeather(t) {
+      return Boolean(t) && ((t.wx || []).some(Boolean) || (t.rain || []).some(isValidNum));
+    }
+    // 시간이 세로, 변압기·실외(·날씨)가 가로인 표 (화면 표시·복사 공용)
+    function tempRowsByTime(t) {
+      const cellV = (v) => (isValidNum(v) ? String(v) : '');
+      const hasWx = tempHasWeather(t);
+      const head = ['시간', ...TEMP_TRAFOS.map((tr) => tr.label), '실외(℃)', ...(hasWx ? ['날씨', '강우(mm)'] : [])];
+      const rows = TEMP_SLOTS.map((h, i) => [
+        `${h}시`,
+        ...TEMP_TRAFOS.map((tr) => cellV(t[tr.key][i])),
+        cellV(t.out[i]),
+        ...(hasWx ? [t.wx[i] || '', cellV(t.rain[i])] : []),
+      ]);
+      return [head, ...rows];
     }
     const roundTemp = (x) => Math.round(x * 10) / 10;
     function tempCopyText(e) {
       if (!e) return '';
       const t = normTemp(e);
-      if (!Object.values(t).some((a) => a.some(isValidNum))) return '';
-      const row = (label, arr) => [label, ...arr.map((v) => (isValidNum(v) ? v : ''))].join('\t');
-      return '\n\n' + [
-        ['변압기(℃)', ...TEMP_SLOTS.map((h) => `${h}시`)].join('\t'),
-        ...TEMP_TRAFOS.map((tr) => row(tr.label, t[tr.key])),
-        row('실외', t.out),
-      ].join('\n');
+      if (!tempHasData(t)) return '';
+      return '\n\n' + tempRowsByTime(t).map((r) => r.join('\t')).join('\n');
     }
 
     function App() {
@@ -1500,9 +1525,11 @@
             if (cloudDoc?.meta?.updatedTimeStr) setLastSyncedAt(cloudDoc.meta.updatedTimeStr);
             if (cloudDoc?.meta?.lastSavedNote) setLastSavedNote(cloudDoc.meta.lastSavedNote);
             if (!silent) showToastMsg('Firebase 실시간 서버에서 최신 데이터를 불러왔습니다.');
+            return true;
           } catch (err) {
             setSyncStatus('offline');
             if (!silent) showToastMsg('서버 연결을 확인해주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+            return false;
           }
         },
         [cloudCfg, syncCode, showToastMsg]
@@ -2129,7 +2156,10 @@
         ['t200', 't250', 't600', 'out'].forEach((k) => {
           cleaned[k] = srcTemp[k].map((v) => (isValidNum(v) ? Number(v) : ''));
         });
-        const hasAny = Object.values(cleaned).some((a) => a.some(isValidNum));
+        cleaned.wx = (srcTemp.wx || ['', '', '', '', '']).map((v) => (typeof v === 'string' ? v : ''));
+        cleaned.rain = (srcTemp.rain || ['', '', '', '', '']).map((v) => (isValidNum(v) ? Number(v) : ''));
+        cleaned.auto = (srcTemp.auto || ['', '', '', '', '']).map((v, i) => (i !== savedSlot && v === '1' ? '1' : ''));
+        const hasAny = tempHasData(cleaned);
         const savedTs = Date.now();
         setWorkspace((prev) => {
           const nt = { ...(prev.tempByDate || {}) };
@@ -2150,6 +2180,96 @@
           if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);   // 21시는 그 화면에 그대로 유지
         }
       };
+
+      // ----- 변압기 온도 자동 저장 -----
+      // 저장 예정 시각(9·12·15·18·21시)에서 1시간이 지나도 그 시간대가 비어 있으면 직전 값(전값)으로 자동 저장.
+      // 이 화면(앱)이 켜져 있는 기기에서만 동작하며, 어제·오늘 업무일만 확인한다.
+      const autoTempBusyRef = useRef(false);
+      const autoTempFnRef = useRef(null);
+      const runAutoTempSave = async () => {
+        if (autoTempBusyRef.current) return;
+        autoTempBusyRef.current = true;
+        try {
+          const cloudOn = cloudCfg.mode === 'rtdb' && Boolean(cloudCfg.rtdbUrl);
+          if (cloudOn) {
+            if (saveInFlightRef.current > 0) return;
+            const fresh = await fetchCloudWorkspace(true); // 저장 직전 서버의 최신 데이터로 다시 확인
+            if (!fresh) return;
+          }
+          const ws = workspaceRef.current;
+          const nowMs = Date.now();
+          const wd = getWorkDateParts();
+          const ents = {};
+          const changed = new Set();
+          const autoList = [];
+          const getDay = (y) => ents[y] || ws.tempByDate?.[y];
+          const carry = (ymd, key, slot) => {
+            const cur = ents[ymd];
+            for (let j = slot - 1; j >= 0; j--) if (isValidNum(cur[key][j])) return Number(cur[key][j]);
+            let y = ymd;
+            for (let n = 0; n < 14; n++) {
+              y = shiftDateYMD(y, -1);
+              const arr = getDay(y)?.[key];
+              if (arr) for (let j = 4; j >= 0; j--) if (isValidNum(arr[j])) return Number(arr[j]);
+            }
+            return TEMP_SEED[key] !== undefined ? TEMP_SEED[key] : null;
+          };
+          [shiftDateYMD(wd.ymd, -1), wd.ymd].forEach((ymd) => {
+            if (dirtyTempRef.current && tempYmd === ymd) return; // 지금 입력 중인 날짜는 건드리지 않음
+            ents[ymd] = normTemp(ws.tempByDate?.[ymd]);
+            TEMP_SLOTS.forEach((h, slot) => {
+              const dueMs = Date.parse(`${ymd}T${String(h + 1).padStart(2, '0')}:00:00+09:00`);
+              if (nowMs < dueMs) return;
+              if (TEMP_TRAFOS.some((tr) => isValidNum(ents[ymd][tr.key][slot]))) return; // 이미 입력된 시간대
+              const vals = {};
+              for (const tr of TEMP_TRAFOS) {
+                const v = carry(ymd, tr.key, slot);
+                if (v === null) return; // 기준값이 없으면 자동 저장하지 않음
+                vals[tr.key] = v;
+              }
+              TEMP_TRAFOS.forEach((tr) => { ents[ymd][tr.key][slot] = String(vals[tr.key]); });
+              ents[ymd].auto[slot] = '1';
+              changed.add(ymd);
+              autoList.push(`${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))} ${h}시`);
+            });
+          });
+          if (changed.size === 0) return;
+          const savedTs = Date.now();
+          const patch = {};
+          changed.forEach((ymd) => {
+            const e = ents[ymd];
+            const cleaned = {};
+            ['t200', 't250', 't600', 'out', 'rain'].forEach((k) => {
+              cleaned[k] = e[k].map((v) => (isValidNum(v) ? Number(v) : ''));
+            });
+            cleaned.wx = e.wx;
+            cleaned.auto = e.auto;
+            patch[ymd] = { ...cleaned, savedAt: savedTs };
+          });
+          setWorkspace((prev) => {
+            const updated = { ...prev, tempByDate: { ...(prev.tempByDate || {}), ...patch } };
+            workspaceRef.current = updated;
+            return updated;
+          });
+          const ok = await saveCloudPatch({ tempEntries: patch }, { summaryNote: `변압기 온도 자동 저장 (${autoList.join(', ')})`, silent: true });
+          if (ok !== false) showToastMsg(`${autoList.join(', ')} 변압기 온도가 1시간 안에 입력되지 않아 전값으로 자동 저장했습니다.`, 'warn');
+        } finally {
+          autoTempBusyRef.current = false;
+        }
+      };
+      autoTempFnRef.current = runAutoTempSave;
+      useEffect(() => {
+        const run = () => { if (autoTempFnRef.current) autoTempFnRef.current(); };
+        const first = setTimeout(run, 6000);
+        const timer = setInterval(run, 60000);
+        const onVis = () => { if (document.visibilityState === 'visible') run(); };
+        document.addEventListener('visibilitychange', onVis);
+        return () => {
+          clearTimeout(first);
+          clearInterval(timer);
+          document.removeEventListener('visibilitychange', onVis);
+        };
+      }, []);
 
       const copyCellValues = async (vals, dir, label) => {
         const text = vals.map((v) => (isValidNum(v) ? String(v) : '')).join(dir === 'v' ? '\n' : '\t');
@@ -2189,13 +2309,8 @@
         const tRaw = workspace.tempByDate?.[metrics.ymd];
         if (tRaw) {
           const t = normTemp(tRaw);
-          if (Object.values(t).some((arr) => arr.some(isValidNum))) {
-            const cellV = (v) => (isValidNum(v) ? v : '');
-            blocks.push([
-              ['변압기(℃)', ...TEMP_SLOTS.map((h) => `${h}시`)],
-              ...TEMP_TRAFOS.map((tr) => [tr.label, ...t[tr.key].map(cellV)]),
-              ['실외', ...t.out.map(cellV)],
-            ]);
+          if (tempHasData(t)) {
+            blocks.push(tempRowsByTime(t));
           }
         }
 
@@ -2857,7 +2972,8 @@
 
                       {(() => {
                         const doneTemp = workspace.tempByDate?.[savedDayMetrics.ymd] ? normTemp(workspace.tempByDate[savedDayMetrics.ymd]) : null;
-                        const doneHas = doneTemp ? Object.values(doneTemp).some((a) => a.some(isValidNum)) : false;
+                        const doneHas = doneTemp ? tempHasData(doneTemp) : false;
+                        const doneHasWx = tempHasWeather(doneTemp);
                         if (!doneHas) {
                           return (
                             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-rose-300 bg-rose-50/50 px-3 py-2.5">
@@ -2877,27 +2993,35 @@
                             <table style={{ userSelect: 'text', WebkitUserSelect: 'text' }} className="w-full border-collapse bg-white shadow-sm text-sm sm:text-lg select-text">
                               <thead>
                                 <tr className="bg-rose-700 text-white font-extrabold">
-                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 변압기(℃)</th>
-                                  {TEMP_SLOTS.map((h) => (
-                                    <th key={h} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{h}시</th>
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 시간</th>
+                                  {TEMP_TRAFOS.map((tr) => (
+                                    <th key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{tr.label}</th>
                                   ))}
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-sky-700">실외(℃)</th>
+                                  {doneHasWx && (
+                                    <>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">날씨</th>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">강우(mm)</th>
+                                    </>
+                                  )}
                                 </tr>
                               </thead>
                               <tbody className="font-mono font-bold">
-                                {TEMP_TRAFOS.map((tr) => (
-                                  <tr key={tr.key}>
-                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{tr.label}</td>
-                                    {TEMP_SLOTS.map((h, i) => (
-                                      <td key={h} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
+                                {TEMP_SLOTS.map((h, i) => (
+                                  <tr key={h}>
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{h}시</td>
+                                    {TEMP_TRAFOS.map((tr) => (
+                                      <td key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
                                     ))}
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-sky-50 text-sky-900">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
+                                    {doneHasWx && (
+                                      <>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center font-sans bg-amber-50 text-amber-900 whitespace-nowrap">{doneTemp.wx[i] ? `${TEMP_WX_ICON[doneTemp.wx[i]] || ''} ${doneTemp.wx[i]}` : '-'}</td>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-amber-50 text-amber-900">{isValidNum(doneTemp.rain[i]) ? doneTemp.rain[i] : '-'}</td>
+                                      </>
+                                    )}
                                   </tr>
                                 ))}
-                                <tr className="bg-sky-50 text-sky-900">
-                                  <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-sky-100">실외</td>
-                                  {TEMP_SLOTS.map((h, i) => (
-                                    <td key={h} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
-                                  ))}
-                                </tr>
                               </tbody>
                             </table>
                           </div>
@@ -3433,6 +3557,46 @@
                           </button>
                         </div>
                       </div>
+                    
+                      <div className="bg-amber-50/70 rounded-xl p-3 border border-amber-200">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm font-extrabold text-amber-950">🌦️ 날씨 ({slotHour}시)</span>
+                          <span className="text-[11px] font-bold text-amber-800">선택 사항 · 다시 누르면 해제</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {TEMP_WX.map((w) => {
+                            const on = formTemp.wx[tempSlot] === w;
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => {
+                                  setTempVal('wx', tempSlot, on ? '' : w);
+                                  if (on || w !== '비') setTempVal('rain', tempSlot, '');
+                                }}
+                                className={`py-2.5 rounded-xl border text-sm font-extrabold active:scale-95 ${on ? 'bg-amber-500 border-amber-600 text-white' : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'}`}
+                              >
+                                {TEMP_WX_ICON[w]} {w}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {formTemp.wx[tempSlot] === '비' && (
+                          <div className="mt-2 flex items-center gap-2">
+                            <label className="text-sm font-extrabold text-amber-950 shrink-0">강우량</label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              value={formTemp.rain[tempSlot]}
+                              onChange={(e) => setTempVal('rain', tempSlot, cleanNumericInput(e.target.value))}
+                              placeholder="0"
+                              className="min-w-0 w-full py-2.5 text-center rounded-xl border border-amber-300 text-2xl font-mono font-extrabold bg-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                            />
+                            <span className="text-sm font-extrabold text-amber-900">mm</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     <button
@@ -3459,6 +3623,8 @@
                               <th key={tr.key} className="border border-slate-700 px-2 py-1.5">{tr.label}</th>
                             ))}
                             <th className="border border-slate-700 px-2 py-1.5 bg-sky-800">실외</th>
+                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">날씨</th>
+                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">강우</th>
                             <th className="border border-slate-700 px-2 py-1.5">저장</th>
                           </tr>
                         </thead>
@@ -3470,14 +3636,16 @@
                                 <td key={tr.key} className="border border-slate-200 px-2 py-1.5 font-mono">{isValidNum(formTemp[tr.key][i]) ? formTemp[tr.key][i] : '-'}</td>
                               ))}
                               <td className="border border-slate-200 px-2 py-1.5 font-mono text-sky-800">{isValidNum(formTemp.out[i]) ? formTemp.out[i] : '-'}</td>
+                              <td className="border border-slate-200 px-2 py-1.5 text-amber-800 whitespace-nowrap">{formTemp.wx[i] ? `${TEMP_WX_ICON[formTemp.wx[i]] || ''} ${formTemp.wx[i]}` : '-'}</td>
+                              <td className="border border-slate-200 px-2 py-1.5 font-mono text-amber-800">{isValidNum(formTemp.rain[i]) ? `${formTemp.rain[i]}mm` : '-'}</td>
                               {(() => {
                                 const savedT = normTemp(workspace.tempByDate?.[tempYmd]);
                                 const keys = ['t200', 't250', 't600', 'out'];
-                                const hasVal = keys.some((k) => isValidNum(formTemp[k][i]));
-                                const same = keys.every((k) => (formTemp[k][i] || '') === (savedT[k][i] || ''));
+                                const hasVal = keys.some((k) => isValidNum(formTemp[k][i])) || Boolean(formTemp.wx[i]) || isValidNum(formTemp.rain[i]);
+                                const same = keys.every((k) => (formTemp[k][i] || '') === (savedT[k][i] || '')) && (formTemp.wx[i] || '') === (savedT.wx[i] || '') && (formTemp.rain[i] || '') === (savedT.rain[i] || '');
                                 return (
                                   <td className={`border border-slate-200 px-2 py-1.5 text-xs font-extrabold ${hasVal ? (same ? 'text-emerald-600' : 'text-amber-600') : 'text-slate-300'}`}>
-                                    {hasVal ? (same ? '✔' : '미저장') : '-'}
+                                    {hasVal ? (same ? (formTemp.auto && formTemp.auto[i] === '1' ? '⏱ 자동' : '✔') : '미저장') : '-'}
                                   </td>
                                 );
                               })()}
