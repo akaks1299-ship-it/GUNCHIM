@@ -1170,7 +1170,7 @@
       const cleanRtdb = (bakedRtdbUrl || '').trim().replace(/\/+$/, '');
       const cleanCode = (bakedSyncCode || 'gumchim-2026').trim();
       const bakedConfigObj = cleanRtdb
-        ? { mode: 'rtdb', rtdbUrl: cleanRtdb, defaultSyncCode: cleanCode }
+        ? { mode: 'rtdb', rtdbUrl: cleanRtdb, defaultSyncCode: cleanCode, apiKey: gumchimAuth.apiKey() || '' }
         : { mode: 'local', rtdbUrl: '', defaultSyncCode: cleanCode };
 
       const closeTag = '</' + 'script>';
@@ -1299,6 +1299,70 @@
     const LOCAL_WS_PREFIX = 'gumchim_ws_v5_';
     const LOCAL_SNAP_PREFIX = 'gumchim_snaps_v5_';
     const LOCAL_CLOUD_CFG_KEY = 'gumchim_cloud_cfg_v5';
+
+    // ---- Firebase 인증 (이메일/비밀번호, REST) -------------------------------
+    const LOCAL_AUTH_KEY = 'gumchim_auth_v1';
+    const gumchimAuth = (() => {
+      let st = null;
+      try { st = JSON.parse(localStorage.getItem(LOCAL_AUTH_KEY) || 'null'); } catch (e) {}
+      const save = () => {
+        try {
+          if (st) localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(st));
+          else localStorage.removeItem(LOCAL_AUTH_KEY);
+        } catch (e) {}
+      };
+      const apply = (apiKey, email, d) => {
+        st = {
+          apiKey,
+          email,
+          idToken: d.idToken || d.id_token,
+          refreshToken: d.refreshToken || d.refresh_token,
+          expiresAt: Date.now() + (Number(d.expiresIn || d.expires_in || 3600) - 60) * 1000,
+        };
+        save();
+      };
+      return {
+        isSignedIn: () => Boolean(st && st.refreshToken),
+        email: () => (st && st.email) || '',
+        apiKey: () => (st && st.apiKey) || '',
+        async signIn(apiKey, email, password) {
+          const res = await fetch(
+            'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(apiKey),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, password, returnSecureToken: true }),
+            }
+          );
+          const d = await res.json();
+          if (!res.ok) throw new Error((d && d.error && d.error.message) || 'LOGIN_FAILED');
+          apply(apiKey, email, d);
+        },
+        signOut() { st = null; save(); },
+        async getToken() {
+          if (!st) return null;
+          if (st.idToken && Date.now() < st.expiresAt) return st.idToken;
+          const keep = { apiKey: st.apiKey, email: st.email };
+          const res = await fetch('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(keep.apiKey), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(st.refreshToken),
+          });
+          const d = await res.json();
+          if (!res.ok) { st = null; save(); return null; }
+          apply(keep.apiKey, keep.email, d);
+          return st.idToken;
+        },
+      };
+    })();
+
+    // 로그인 토큰을 붙여서 Realtime Database REST 호출 (로그인 전이면 토큰 없이 호출)
+    async function rtdbFetch(url, options) {
+      let token = null;
+      try { token = await gumchimAuth.getToken(); } catch (e) {}
+      const u = token ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'auth=' + encodeURIComponent(token) : url;
+      return fetch(u, options);
+    }
 
     function loadInitialCloudConfig() {
       try {
@@ -1595,7 +1659,7 @@
             if (!silent) setSyncStatus('connecting');
             const fetchStartedAt = Date.now();
             const url = `${cloudCfg.rtdbUrl}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`;
-            const res = await fetch(url);
+            const res = await rtdbFetch(url);
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const cloudDoc = await res.json();
             // 가져오는 사이에 저장이 시작됐거나 진행 중이면 옛 데이터로 덮어쓰지 않도록 이번 결과는 버림
@@ -1612,7 +1676,15 @@
             return true;
           } catch (err) {
             setSyncStatus('offline');
-            if (!silent) showToastMsg('서버 연결을 확인해주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+            const em = String((err && err.message) || '');
+            if (/401|403/.test(em)) {
+              if (!window.__gumchimAuthHinted || !silent) {
+                window.__gumchimAuthHinted = true;
+                showToastMsg('로그인이 필요합니다. 🔥 Firebase 배포 → STEP 1 에서 로그인해 주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+              }
+            } else if (!silent) {
+              showToastMsg('서버 연결을 확인해주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+            }
             return false;
           }
         },
@@ -1648,7 +1720,7 @@
             const baseEndpoint = `${cloudCfg.rtdbUrl}/gumchim_workspaces/${encodeURIComponent(syncCode)}`;
 
             if (replaceAll) {
-              const res = await fetch(`${baseEndpoint}.json`, {
+              const res = await rtdbFetch(`${baseEndpoint}.json`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -1667,7 +1739,7 @@
               if (patchObj.dayEntries) {
                 Object.entries(patchObj.dayEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/dayEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/dayEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1678,7 +1750,7 @@
               if (patchObj.waterEntries) {
                 Object.entries(patchObj.waterEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/waterEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/waterEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1689,7 +1761,7 @@
               if (patchObj.tempEntries) {
                 Object.entries(patchObj.tempEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/tempEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/tempEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1700,7 +1772,7 @@
               if (patchObj.baseEntries) {
                 Object.entries(patchObj.baseEntries).forEach(([ym, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/baseEntries/${ym}.json`, {
+                    rtdbFetch(`${baseEndpoint}/baseEntries/${ym}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1711,7 +1783,7 @@
               if (patchObj.monthEndEntries) {
                 Object.entries(patchObj.monthEndEntries).forEach(([ym, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/monthEndEntries/${ym}.json`, {
+                    rtdbFetch(`${baseEndpoint}/monthEndEntries/${ym}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1720,7 +1792,7 @@
                 });
               }
               requests.push(
-                fetch(`${baseEndpoint}/meta.json`, {
+                rtdbFetch(`${baseEndpoint}/meta.json`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -4290,7 +4362,61 @@
       const [testState, setTestState] = useState('idle');
       const [testMsg, setTestMsg] = useState('');
 
-      const rulesSnippet = `{\n  "rules": {\n    ".read": true,\n    ".write": true\n  }\n}`;
+      const [authApiKey, setAuthApiKey] = useState(
+        gumchimAuth.apiKey() || (window.__BAKED_CLOUD_CONFIG__ && window.__BAKED_CLOUD_CONFIG__.apiKey) || ''
+      );
+      const [authEmail, setAuthEmail] = useState(gumchimAuth.email() || '');
+      const [authPw, setAuthPw] = useState('');
+      const [authMsg, setAuthMsg] = useState('');
+      const [authBusy, setAuthBusy] = useState(false);
+      const [signedInEmail, setSignedInEmail] = useState(gumchimAuth.isSignedIn() ? gumchimAuth.email() : '');
+      const [ownerEmailsInput, setOwnerEmailsInput] = useState(gumchimAuth.email() || '');
+
+      const rulesSnippet = useMemo(() => {
+        const emails = ownerEmailsInput
+          .split(',')
+          .map((x) => x.trim().toLowerCase().replace(/[^a-z0-9@._+\-]/g, ''))
+          .filter(Boolean);
+        const list = emails.length ? emails : ['내이메일@example.com'];
+        const cond = 'auth != null && (' + list.map((e) => "auth.token.email === '" + e + "'").join(' || ') + ')';
+        return JSON.stringify(
+          {
+            rules: {
+              '.read': false,
+              '.write': false,
+              gumchim_workspaces: { '.read': cond, '.write': cond },
+            },
+          },
+          null,
+          2
+        );
+      }, [ownerEmailsInput]);
+
+      const handleSignIn = async () => {
+        const k = authApiKey.trim();
+        const em = authEmail.trim().toLowerCase();
+        if (!k || !em || !authPw) { setAuthMsg('웹 API 키, 이메일, 비밀번호를 모두 입력해 주세요.'); return; }
+        setAuthBusy(true);
+        setAuthMsg('로그인 중...');
+        try {
+          await gumchimAuth.signIn(k, em, authPw);
+          setSignedInEmail(em);
+          setAuthPw('');
+          setAuthMsg('✅ 로그인 완료. 아래에서 연결 테스트를 눌러주세요.');
+          window.__gumchimAuthHinted = false;
+        } catch (e) {
+          const code = String((e && e.message) || e);
+          setAuthMsg(
+            '❌ 로그인 실패 (' + code + '): ' +
+              (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(code)
+                ? '이메일/비밀번호를 확인하세요. 콘솔 Authentication에서 사용자를 먼저 추가해야 합니다.'
+                : /API_KEY|PERMISSION|OPERATION_NOT_ALLOWED/.test(code)
+                ? '웹 API 키 또는 이메일/비밀번호 로그인 사용 설정을 확인하세요.'
+                : '다시 시도해 주세요.')
+          );
+        }
+        setAuthBusy(false);
+      };
 
       const autoExtractedProjId = useMemo(() => {
         if (projectIdInput.trim()) return projectIdInput.trim();
@@ -4312,7 +4438,7 @@
         setTestState('testing');
         setTestMsg('Firebase 서버와 통신 테스트 중...');
         try {
-          const checkRes = await fetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`);
+          const checkRes = await rtdbFetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`);
           if (!checkRes.ok) throw new Error('HTTP ' + checkRes.status);
           const existing = await checkRes.json();
           if (!existing) {
@@ -4320,7 +4446,7 @@
               lastSavedNote: '초기 데이터 업로드 완료',
               updatedTimeStr: getKSTParts().hms,
             });
-            const putRes = await fetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`, {
+            const putRes = await rtdbFetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(initDoc),
@@ -4339,7 +4465,7 @@
           const em = String((err && err.message) || err);
           setTestMsg(
             em.startsWith('HTTP')
-              ? `❌ 연결 실패 (${em}): 401·403은 규칙(Rules) 차단, 404는 주소 오타일 가능성이 큽니다. [규칙 복사] 내용을 규칙 탭에 붙여넣고 [게시]를 눌러주세요.`
+              ? `❌ 연결 실패 (${em}): 401·403은 규칙(Rules) 차단, 404는 주소 오타일 가능성이 큽니다. 로그인 여부와 [규칙 복사] 내용 게시 여부를 확인해 주세요.`
               : `❌ 서버에 접속하지 못했습니다 (${em}). 주소 오타이거나, 외부 접속이 막힌 미리보기 화면일 수 있습니다. 원본 파일이나 배포한 주소에서 다시 시도해 주세요.`
           );
         }
@@ -4380,13 +4506,78 @@
 
                 <ol className="list-decimal list-inside space-y-1 text-slate-700 text-xs leading-relaxed">
                   <li><strong>Firebase 콘솔</strong> → 프로젝트 선택(또는 생성) → <strong>[빌드] → [Realtime Database]</strong> 생성</li>
-                  <li>상단 <strong>[규칙(Rules)]</strong> 탭에 아래 <code>규칙 복사</code> 내용을 붙여넣고 <strong>[게시]</strong> 클릭</li>
+                  <li><strong>[빌드] → [Authentication]</strong> → 로그인 방법에서 <strong>이메일/비밀번호</strong> 사용 설정 → [사용자] 탭에서 <strong>내 계정 추가</strong></li>
+                  <li>Authentication <strong>[설정] → [사용자 작업]</strong>에서 <strong>계정 생성(가입) 허용을 해제</strong>하세요 (남이 계정을 만드는 것 방지)</li>
+                  <li>프로젝트 설정(⚙️) → 일반 → <strong>웹 API 키</strong>를 아래에 입력하고 로그인</li>
+                  <li>아래 <strong>[규칙 복사]</strong> 내용을 Realtime Database <strong>[규칙]</strong> 탭에 붙여넣고 <strong>[게시]</strong></li>
                   <li>데이터 탭 상단의 <code>https://...firebaseio.com</code> (또는 <code>.firebasedatabase.app</code>) 주소를 붙여넣고 테스트하세요.</li>
                 </ol>
 
+                <div className="bg-white rounded-xl p-3 border border-emerald-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-slate-700">🔐 로그인 {signedInEmail ? '(로그인됨: ' + signedInEmail + ')' : '(필수)'}</div>
+                  <input
+                    type="text"
+                    value={authApiKey}
+                    onChange={(e) => setAuthApiKey(e.target.value)}
+                    placeholder="Firebase 웹 API 키 (AIza...)"
+                    autoComplete="off"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      value={authEmail}
+                      onChange={(e) => { setAuthEmail(e.target.value); if (!ownerEmailsInput) setOwnerEmailsInput(e.target.value); }}
+                      placeholder="이메일"
+                      autoComplete="username"
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="password"
+                      value={authPw}
+                      onChange={(e) => setAuthPw(e.target.value)}
+                      placeholder="비밀번호"
+                      autoComplete="current-password"
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSignIn}
+                      disabled={authBusy}
+                      className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+                    >
+                      {authBusy ? '확인 중...' : '로그인'}
+                    </button>
+                    {signedInEmail && (
+                      <button
+                        type="button"
+                        onClick={() => { gumchimAuth.signOut(); setSignedInEmail(''); setAuthMsg('로그아웃되었습니다.'); }}
+                        className="px-3 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold"
+                      >
+                        로그아웃
+                      </button>
+                    )}
+                  </div>
+                  {authMsg && <div className="text-[11px] font-bold text-slate-700">{authMsg}</div>}
+                  <p className="text-[10px] text-slate-500">웹 API 키는 공개되어도 되는 값입니다. 비밀번호는 저장하지 않고, 로그인 토큰만 이 기기에 보관됩니다.</p>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 border border-emerald-200 space-y-1.5">
+                  <div className="text-[11px] font-extrabold text-slate-700">📋 접근을 허용할 이메일 (여러 명이면 쉼표로 구분)</div>
+                  <input
+                    type="text"
+                    value={ownerEmailsInput}
+                    onChange={(e) => setOwnerEmailsInput(e.target.value)}
+                    placeholder="me@example.com, partner@example.com"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+
                 <div className="bg-white rounded-xl p-2.5 border border-emerald-200 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-600">
-                    💡 영구 규칙 (<code>.read: true, .write: true</code>)
+                    💡 보안 규칙 (로그인한 허용 이메일만 읽기/쓰기)
                   </span>
                   <button
                     type="button"
