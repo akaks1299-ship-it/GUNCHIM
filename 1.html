@@ -8,6 +8,13 @@
   <meta name="apple-mobile-web-app-title" content="월검침관리" />
   <meta name="theme-color" content="#0f172a" />
   <title>월 검침 통합 관리 시스템</title>
+  <head>
+<meta charset="UTF-8">
+<title>검침 관리 시스템</title>
+
+<!-- 주소창 아이콘 (파비콘) -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 14l4-4'/%3E%3Cpath d='M3.34 19a10 10 0 1 1 17.32 0'/%3E%3Ccircle cx='12' cy='14' r='2'/%3E%3C/svg%3E">
+  </head>
   <!-- PWA 매니페스트 연결 -->
   <link rel="manifest" href="./manifest.json" />
   <!-- Tailwind CSS & 폰트 -->
@@ -1163,7 +1170,7 @@
       const cleanRtdb = (bakedRtdbUrl || '').trim().replace(/\/+$/, '');
       const cleanCode = (bakedSyncCode || 'gumchim-2026').trim();
       const bakedConfigObj = cleanRtdb
-        ? { mode: 'rtdb', rtdbUrl: cleanRtdb, defaultSyncCode: cleanCode }
+        ? { mode: 'rtdb', rtdbUrl: cleanRtdb, defaultSyncCode: cleanCode, apiKey: gumchimAuth.apiKey() || '' }
         : { mode: 'local', rtdbUrl: '', defaultSyncCode: cleanCode };
 
       const closeTag = '</' + 'script>';
@@ -1293,6 +1300,70 @@
     const LOCAL_SNAP_PREFIX = 'gumchim_snaps_v5_';
     const LOCAL_CLOUD_CFG_KEY = 'gumchim_cloud_cfg_v5';
 
+    // ---- Firebase 인증 (이메일/비밀번호, REST) -------------------------------
+    const LOCAL_AUTH_KEY = 'gumchim_auth_v1';
+    const gumchimAuth = (() => {
+      let st = null;
+      try { st = JSON.parse(localStorage.getItem(LOCAL_AUTH_KEY) || 'null'); } catch (e) {}
+      const save = () => {
+        try {
+          if (st) localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(st));
+          else localStorage.removeItem(LOCAL_AUTH_KEY);
+        } catch (e) {}
+      };
+      const apply = (apiKey, email, d) => {
+        st = {
+          apiKey,
+          email,
+          idToken: d.idToken || d.id_token,
+          refreshToken: d.refreshToken || d.refresh_token,
+          expiresAt: Date.now() + (Number(d.expiresIn || d.expires_in || 3600) - 60) * 1000,
+        };
+        save();
+      };
+      return {
+        isSignedIn: () => Boolean(st && st.refreshToken),
+        email: () => (st && st.email) || '',
+        apiKey: () => (st && st.apiKey) || '',
+        async signIn(apiKey, email, password) {
+          const res = await fetch(
+            'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(apiKey),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, password, returnSecureToken: true }),
+            }
+          );
+          const d = await res.json();
+          if (!res.ok) throw new Error((d && d.error && d.error.message) || 'LOGIN_FAILED');
+          apply(apiKey, email, d);
+        },
+        signOut() { st = null; save(); },
+        async getToken() {
+          if (!st) return null;
+          if (st.idToken && Date.now() < st.expiresAt) return st.idToken;
+          const keep = { apiKey: st.apiKey, email: st.email };
+          const res = await fetch('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(keep.apiKey), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(st.refreshToken),
+          });
+          const d = await res.json();
+          if (!res.ok) { st = null; save(); return null; }
+          apply(keep.apiKey, keep.email, d);
+          return st.idToken;
+        },
+      };
+    })();
+
+    // 로그인 토큰을 붙여서 Realtime Database REST 호출 (로그인 전이면 토큰 없이 호출)
+    async function rtdbFetch(url, options) {
+      let token = null;
+      try { token = await gumchimAuth.getToken(); } catch (e) {}
+      const u = token ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'auth=' + encodeURIComponent(token) : url;
+      return fetch(u, options);
+    }
+
     function loadInitialCloudConfig() {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -1339,7 +1410,7 @@
     const OUTDOOR_COORD = { lat: 35.2279, lon: 128.6811, name: '창원' };
 
     function emptyTemp() {
-      return { t200: ['', '', '', '', ''], t250: ['', '', '', '', ''], t600: ['', '', '', '', ''], out: ['', '', '', '', ''] };
+      return { t200: ['', '', '', '', ''], t250: ['', '', '', '', ''], t600: ['', '', '', '', ''], out: ['', '', '', '', ''], wx: ['', '', '', '', ''], rain: ['', '', '', '', ''], auto: ['', '', '', '', ''] };
     }
     function normTemp(e) {
       const base = emptyTemp();
@@ -1350,19 +1421,121 @@
           base[k][i] = isValidNum(v) ? String(v) : '';
         }
       });
+      for (let i = 0; i < 5; i++) {
+        const w = e.wx ? e.wx[i] : '';
+        base.wx[i] = typeof w === 'string' ? w : '';
+        const r = e.rain ? e.rain[i] : '';
+        base.rain[i] = isValidNum(r) ? String(r) : '';
+        base.auto[i] = e.auto && e.auto[i] === '1' ? '1' : '';
+      }
       return base;
+    }
+    // 날씨 기록 (시간대별): 맑음/흐림/비/눈, 비일 때 강우량(mm)
+    // WMO 날씨코드 → [상세 날씨(한글), 아이콘]  (기상 서비스 Open-Meteo 코드 표 기준)
+    const WMO_TABLE = {
+      0: ['맑음', '☀️'], 1: ['대체로 맑음', '🌤️'], 2: ['구름 조금', '⛅'], 3: ['흐림', '☁️'],
+      45: ['안개', '🌫️'], 48: ['서리 안개', '🌫️'],
+      51: ['약한 이슬비', '🌦️'], 53: ['이슬비', '🌦️'], 55: ['강한 이슬비', '🌦️'],
+      56: ['약한 어는 이슬비', '🌧️'], 57: ['강한 어는 이슬비', '🌧️'],
+      61: ['약한 비', '🌧️'], 63: ['비', '🌧️'], 65: ['강한 비', '🌧️'],
+      66: ['약한 어는 비', '🌧️'], 67: ['강한 어는 비', '🌧️'],
+      71: ['약한 눈', '🌨️'], 73: ['눈', '🌨️'], 75: ['강한 눈', '❄️'], 77: ['싸락눈', '🌨️'],
+      80: ['약한 소나기', '🌦️'], 81: ['소나기', '🌧️'], 82: ['강한 소나기', '⛈️'],
+      85: ['약한 눈 소나기', '🌨️'], 86: ['강한 눈 소나기', '❄️'],
+      95: ['뇌우', '⛈️'], 96: ['우박 동반 뇌우', '⛈️'], 99: ['강한 우박 동반 뇌우', '⛈️'],
+    };
+    const WX_ICON_BY_LABEL = Object.values(WMO_TABLE).reduce((a, [l, i]) => ({ ...a, [l]: i }), {});
+    function wmoLabel(code) {
+      if (code === null || code === undefined || code === '' || !Number.isFinite(Number(code))) return '';
+      const e = WMO_TABLE[Number(code)];
+      return e ? e[0] : `날씨코드 ${Number(code)}`;
+    }
+    function wmoIcon(code) {
+      const e = WMO_TABLE[Number(code)];
+      return e ? e[1] : '';
+    }
+    // 저장된 날씨 글자 → 아이콘 (예전 단순 표기 '맑음/흐림/비/눈'도 지원)
+    function wxIcon(label) {
+      if (!label) return '';
+      if (WX_ICON_BY_LABEL[label]) return WX_ICON_BY_LABEL[label];
+      if (label.includes('뇌우')) return '⛈️';
+      if (label.includes('눈')) return '🌨️';
+      if (label.includes('비') || label.includes('소나기') || label.includes('이슬비')) return '🌧️';
+      if (label.includes('안개')) return '🌫️';
+      if (label.includes('흐림')) return '☁️';
+      if (label.includes('구름')) return '⛅';
+      if (label.includes('맑')) return '☀️';
+      return '';
+    }
+    // 비(강우) 계열 코드인지: 이슬비·비·소나기·뇌우
+    function isRainCode(code) {
+      const c = Number(code);
+      return (c >= 51 && c <= 67) || (c >= 80 && c <= 82) || c >= 95;
+    }
+    function tempHasData(t) {
+      if (!t) return false;
+      return ['t200', 't250', 't600', 'out', 'rain'].some((k) => (t[k] || []).some(isValidNum)) || (t.wx || []).some(Boolean);
+    }
+    function tempHasWeather(t) {
+      return Boolean(t) && ((t.wx || []).some(Boolean) || (t.rain || []).some(isValidNum));
+    }
+    // 시간이 세로, 변압기·실외(·날씨)가 가로인 표 (화면 표시·복사 공용)
+    function tempRowsByTime(t) {
+      const cellV = (v) => (isValidNum(v) ? String(v) : '');
+      const hasWx = tempHasWeather(t);
+      const head = ['시간', ...TEMP_TRAFOS.map((tr) => tr.label), '실외(℃)', ...(hasWx ? ['날씨', '강우(mm)'] : [])];
+      const rows = TEMP_SLOTS.map((h, i) => [
+        `${h}시`,
+        ...TEMP_TRAFOS.map((tr) => cellV(t[tr.key][i])),
+        cellV(t.out[i]),
+        ...(hasWx ? [t.wx[i] || '', cellV(t.rain[i])] : []),
+      ]);
+      return [head, ...rows];
+    }
+    // 하루치 시간별 기온·날씨코드·강수량 (Open-Meteo): { temp:{시:값}, code:{시:값}, precip:{시:값} }
+    async function fetchWeatherDay(ymd) {
+      const q = `latitude=${OUTDOOR_COORD.lat}&longitude=${OUTDOOR_COORD.lon}&hourly=temperature_2m,weather_code,precipitation&timezone=Asia%2FSeoul&start_date=${ymd}&end_date=${ymd}`;
+      const urls = [`https://api.open-meteo.com/v1/forecast?${q}`, `https://archive-api.open-meteo.com/v1/archive?${q}`];
+      for (const u of urls) {
+        try {
+          const res = await fetch(u);
+          if (!res.ok) continue;
+          const js = await res.json();
+          const times = js?.hourly?.time || [];
+          const out = { temp: {}, code: {}, precip: {} };
+          times.forEach((tm, i) => {
+            const h = Number(String(tm).slice(11, 13));
+            const t = js.hourly.temperature_2m?.[i];
+            const c = js.hourly.weather_code?.[i];
+            const p = js.hourly.precipitation?.[i];
+            if (t !== null && t !== undefined) out.temp[h] = t;
+            if (c !== null && c !== undefined) out.code[h] = c;
+            if (p !== null && p !== undefined) out.precip[h] = p;
+          });
+          if (Object.keys(out.temp).length > 0) return out;
+        } catch (e) {}
+      }
+      return null;
+    }
+    // 현재 날씨 (기온·날씨코드·직전 1시간 강수량)
+    async function fetchWeatherNow() {
+      try {
+        const q = `latitude=${OUTDOOR_COORD.lat}&longitude=${OUTDOOR_COORD.lon}&current=temperature_2m,weather_code,precipitation&timezone=Asia%2FSeoul`;
+        const res = await fetch(`https://api.open-meteo.com/v1/forecast?${q}`);
+        if (!res.ok) return null;
+        const c = (await res.json())?.current;
+        if (!c || c.temperature_2m === null || c.temperature_2m === undefined) return null;
+        return { temp: c.temperature_2m, code: c.weather_code, precip: c.precipitation, time: String(c.time || '').replace('T', ' ').slice(5, 16) };
+      } catch (e) {
+        return null;
+      }
     }
     const roundTemp = (x) => Math.round(x * 10) / 10;
     function tempCopyText(e) {
       if (!e) return '';
       const t = normTemp(e);
-      if (!Object.values(t).some((a) => a.some(isValidNum))) return '';
-      const row = (label, arr) => [label, ...arr.map((v) => (isValidNum(v) ? v : ''))].join('\t');
-      return '\n\n' + [
-        ['변압기(℃)', ...TEMP_SLOTS.map((h) => `${h}시`)].join('\t'),
-        ...TEMP_TRAFOS.map((tr) => row(tr.label, t[tr.key])),
-        row('실외', t.out),
-      ].join('\n');
+      if (!tempHasData(t)) return '';
+      return '\n\n' + tempRowsByTime(t).map((r) => r.join('\t')).join('\n');
     }
 
     function App() {
@@ -1486,7 +1659,7 @@
             if (!silent) setSyncStatus('connecting');
             const fetchStartedAt = Date.now();
             const url = `${cloudCfg.rtdbUrl}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`;
-            const res = await fetch(url);
+            const res = await rtdbFetch(url);
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const cloudDoc = await res.json();
             // 가져오는 사이에 저장이 시작됐거나 진행 중이면 옛 데이터로 덮어쓰지 않도록 이번 결과는 버림
@@ -1500,9 +1673,19 @@
             if (cloudDoc?.meta?.updatedTimeStr) setLastSyncedAt(cloudDoc.meta.updatedTimeStr);
             if (cloudDoc?.meta?.lastSavedNote) setLastSavedNote(cloudDoc.meta.lastSavedNote);
             if (!silent) showToastMsg('Firebase 실시간 서버에서 최신 데이터를 불러왔습니다.');
+            return true;
           } catch (err) {
             setSyncStatus('offline');
-            if (!silent) showToastMsg('서버 연결을 확인해주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+            const em = String((err && err.message) || '');
+            if (/401|403/.test(em)) {
+              if (!window.__gumchimAuthHinted || !silent) {
+                window.__gumchimAuthHinted = true;
+                showToastMsg('로그인이 필요합니다. 🔥 Firebase 배포 → STEP 1 에서 로그인해 주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+              }
+            } else if (!silent) {
+              showToastMsg('서버 연결을 확인해주세요. (오프라인 로컬 백업 작동 중)', 'warn');
+            }
+            return false;
           }
         },
         [cloudCfg, syncCode, showToastMsg]
@@ -1537,7 +1720,7 @@
             const baseEndpoint = `${cloudCfg.rtdbUrl}/gumchim_workspaces/${encodeURIComponent(syncCode)}`;
 
             if (replaceAll) {
-              const res = await fetch(`${baseEndpoint}.json`, {
+              const res = await rtdbFetch(`${baseEndpoint}.json`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -1556,7 +1739,7 @@
               if (patchObj.dayEntries) {
                 Object.entries(patchObj.dayEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/dayEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/dayEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1567,7 +1750,7 @@
               if (patchObj.waterEntries) {
                 Object.entries(patchObj.waterEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/waterEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/waterEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1578,7 +1761,7 @@
               if (patchObj.tempEntries) {
                 Object.entries(patchObj.tempEntries).forEach(([ymd, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/tempEntries/${ymd}.json`, {
+                    rtdbFetch(`${baseEndpoint}/tempEntries/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1589,7 +1772,7 @@
               if (patchObj.baseEntries) {
                 Object.entries(patchObj.baseEntries).forEach(([ym, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/baseEntries/${ym}.json`, {
+                    rtdbFetch(`${baseEndpoint}/baseEntries/${ym}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1600,7 +1783,7 @@
               if (patchObj.monthEndEntries) {
                 Object.entries(patchObj.monthEndEntries).forEach(([ym, val]) => {
                   requests.push(
-                    fetch(`${baseEndpoint}/monthEndEntries/${ym}.json`, {
+                    rtdbFetch(`${baseEndpoint}/monthEndEntries/${ym}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -1609,7 +1792,7 @@
                 });
               }
               requests.push(
-                fetch(`${baseEndpoint}/meta.json`, {
+                rtdbFetch(`${baseEndpoint}/meta.json`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -2062,37 +2245,58 @@
           if (ymd < nowK.ymd || (ymd === nowK.ymd && h <= nowK.hour)) slots.push(i);
         });
         if (slots.length === 0) { setOutStatus('future'); return; }
-        const needed = force ? slots : slots.filter((i) => !isValidNum(formTempRef.current.out[i]));
+        const f = formTempRef.current;
+        const needed = force ? slots : slots.filter((i) => !isValidNum(f.out[i]) || !f.wx[i]);
         if (needed.length === 0) return;
         setOutStatus('loading');
-        const q = `latitude=${OUTDOOR_COORD.lat}&longitude=${OUTDOOR_COORD.lon}&hourly=temperature_2m&timezone=Asia%2FSeoul&start_date=${ymd}&end_date=${ymd}`;
-        const urls = [`https://api.open-meteo.com/v1/forecast?${q}`, `https://archive-api.open-meteo.com/v1/archive?${q}`];
-        let map = null;
-        for (const u of urls) {
-          try {
-            const res = await fetch(u);
-            if (!res.ok) continue;
-            const js = await res.json();
-            const times = js?.hourly?.time || [];
-            const vals = js?.hourly?.temperature_2m || [];
-            const m = {};
-            times.forEach((tm, i) => { if (vals[i] !== null && vals[i] !== undefined) m[Number(String(tm).slice(11, 13))] = vals[i]; });
-            if (Object.keys(m).length > 0) { map = m; break; }
-          } catch (e) {}
-        }
+        const wxd = await fetchWeatherDay(ymd);
         if (curTempYmdRef.current !== ymd) return;
-        if (!map) { setOutStatus('fail'); return; }
+        if (!wxd) { setOutStatus('fail'); return; }
         dirtyTempRef.current = true;
         setFormTemp((prev) => {
           const out = [...prev.out];
+          const wx = [...prev.wx];
+          const rain = [...prev.rain];
           needed.forEach((i) => {
-            const v = map[TEMP_SLOTS[i]];
-            if (v !== undefined) out[i] = String(roundTemp(v));
+            const h = TEMP_SLOTS[i];
+            const t = wxd.temp[h];
+            if (t !== undefined && (force || !isValidNum(out[i]))) out[i] = String(roundTemp(t));
+            const w = wxd.code[h] !== undefined ? wmoLabel(wxd.code[h]) : '';
+            if (w && (force || !wx[i])) {
+              wx[i] = w;
+              const p = wxd.precip[h];
+              rain[i] = isRainCode(wxd.code[h]) && p !== undefined ? String(roundTemp(p)) : '';
+            }
           });
-          return { ...prev, out };
+          return { ...prev, out, wx, rain };
         });
         setOutStatus('ok');
       };
+
+      // 넓은 화면에서는 상단 헤더가 고정이므로, 날씨 안내가 그 아래에 붙도록 헤더 높이를 잰다
+      const [headerH, setHeaderH] = useState(0);
+      useEffect(() => {
+        const upd = () => {
+          const h = document.querySelector('header');
+          setHeaderH(h && window.matchMedia('(min-width: 768px)').matches ? h.offsetHeight : 0);
+        };
+        upd();
+        window.addEventListener('resize', upd);
+        return () => window.removeEventListener('resize', upd);
+      }, []);
+
+      // 변압기 탭 상단 '현재 날씨' (탭이 열려 있는 동안 10분마다 갱신)
+      const [liveWx, setLiveWx] = useState(null);
+      const fetchLiveWx = async () => {
+        const r = await fetchWeatherNow();
+        setLiveWx(r ? { ...r, ok: true } : { ok: false, status: 'fail' });
+      };
+      useEffect(() => {
+        if (activeTab !== 'temp') return;
+        fetchLiveWx();
+        const timer = setInterval(fetchLiveWx, 10 * 60 * 1000);
+        return () => clearInterval(timer);
+      }, [activeTab]);
 
       useEffect(() => {
         if (activeTab !== 'temp') return;
@@ -2105,13 +2309,34 @@
       }, [activeTab, syncCode, tempYmd]);
 
       const handleSaveTemp = async (override) => {
-        const srcTemp = override && override.t200 ? override : formTemp;
+        let srcTemp = override && override.t200 ? override : formTemp;
         const savedSlot = tempSlot;
+        // [전값 자동 채움] 이 시간대에 일부 변압기만 입력했다면, 입력 안 한 변압기는 직전 시간 값(없으면 전일 마지막 값)으로 함께 저장
+        let autoFilled = 0;
+        if (!(override && override.t200)) {
+          const anyTyped = ['t200', 't250', 't600'].some((k) => isValidNum(srcTemp[k][savedSlot]));
+          if (anyTyped) {
+            const next = { ...srcTemp };
+            ['t200', 't250', 't600'].forEach((k) => {
+              if (isValidNum(srcTemp[k][savedSlot])) return;
+              const b = tempBase(k, savedSlot);
+              if (b) {
+                next[k] = srcTemp[k].map((v, i) => (i === savedSlot ? String(b.val) : v));
+                autoFilled += 1;
+              }
+            });
+            srcTemp = next;
+            if (autoFilled > 0) setFormTemp(next);
+          }
+        }
         const cleaned = {};
         ['t200', 't250', 't600', 'out'].forEach((k) => {
           cleaned[k] = srcTemp[k].map((v) => (isValidNum(v) ? Number(v) : ''));
         });
-        const hasAny = Object.values(cleaned).some((a) => a.some(isValidNum));
+        cleaned.wx = (srcTemp.wx || ['', '', '', '', '']).map((v) => (typeof v === 'string' ? v : ''));
+        cleaned.rain = (srcTemp.rain || ['', '', '', '', '']).map((v) => (isValidNum(v) ? Number(v) : ''));
+        cleaned.auto = (srcTemp.auto || ['', '', '', '', '']).map((v, i) => (i !== savedSlot && v === '1' ? '1' : ''));
+        const hasAny = tempHasData(cleaned);
         const savedTs = Date.now();
         setWorkspace((prev) => {
           const nt = { ...(prev.tempByDate || {}) };
@@ -2128,10 +2353,130 @@
           { summaryNote: `${mNum}월 ${tempDayNum}일 변압기 온도 저장` }
         );
         if (ok) {
-          showToastMsg(`${mNum}월 ${tempDayNum}일 ${TEMP_SLOTS[savedSlot]}시 변압기 온도가 저장되었습니다.`);
+          showToastMsg(`${mNum}월 ${tempDayNum}일 ${TEMP_SLOTS[savedSlot]}시 변압기 온도가 저장되었습니다.${autoFilled > 0 ? ` (입력 안 한 ${autoFilled}개는 직전 값으로 저장)` : ''}`);
           if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);   // 21시는 그 화면에 그대로 유지
         }
       };
+
+      // ----- 변압기 온도 자동 저장 -----
+      // 저장 예정 시각(9·12·15·18·21시)에서 1시간이 지나도 그 시간대가 비어 있으면 직전 값(전값)으로 자동 저장.
+      // 이 화면(앱)이 켜져 있는 기기에서만 동작하며, 어제·오늘 업무일만 확인한다.
+      const autoTempBusyRef = useRef(false);
+      const autoTempFnRef = useRef(null);
+      const runAutoTempSave = async () => {
+        if (autoTempBusyRef.current) return;
+        autoTempBusyRef.current = true;
+        try {
+          const cloudOn = cloudCfg.mode === 'rtdb' && Boolean(cloudCfg.rtdbUrl);
+          if (cloudOn) {
+            if (saveInFlightRef.current > 0) return;
+            const fresh = await fetchCloudWorkspace(true); // 저장 직전 서버의 최신 데이터로 다시 확인
+            if (!fresh) return;
+          }
+          const ws = workspaceRef.current;
+          const nowMs = Date.now();
+          const wd = getWorkDateParts();
+          const ents = {};
+          const slotsChanged = {};
+          const autoList = [];
+          const getDay = (y) => ents[y] || ws.tempByDate?.[y];
+          const carry = (ymd, key, slot) => {
+            const cur = ents[ymd];
+            for (let j = slot - 1; j >= 0; j--) if (isValidNum(cur[key][j])) return Number(cur[key][j]);
+            let y = ymd;
+            for (let n = 0; n < 14; n++) {
+              y = shiftDateYMD(y, -1);
+              const arr = getDay(y)?.[key];
+              if (arr) for (let j = 4; j >= 0; j--) if (isValidNum(arr[j])) return Number(arr[j]);
+            }
+            return TEMP_SEED[key] !== undefined ? TEMP_SEED[key] : null;
+          };
+          for (const ymd of [shiftDateYMD(wd.ymd, -1), wd.ymd]) {
+            ents[ymd] = normTemp(ws.tempByDate?.[ymd]);
+            const f = tempYmd === ymd ? formTempRef.current : null; // 지금 입력 화면에 열려 있는 날이면 입력 중인 값도 반영
+            let wxd = null;
+            let wxTried = false;
+            for (let slot = 0; slot < TEMP_SLOTS.length; slot++) {
+              const h = TEMP_SLOTS[slot];
+              const dueMs = Date.parse(`${ymd}T${String(h + 1).padStart(2, '0')}:00:00+09:00`);
+              if (nowMs < dueMs) continue;
+              if (TEMP_TRAFOS.some((tr) => isValidNum(ents[ymd][tr.key][slot]))) continue; // 이미 저장된 시간대
+              const vals = {};
+              let ok = true;
+              for (const tr of TEMP_TRAFOS) {
+                const typed = f && isValidNum(f[tr.key][slot]) ? Number(f[tr.key][slot]) : null;
+                const v = typed !== null ? typed : carry(ymd, tr.key, slot);
+                if (v === null) { ok = false; break; }
+                vals[tr.key] = v;
+              }
+              if (!ok) continue; // 기준값이 없으면 자동 저장하지 않음
+              TEMP_TRAFOS.forEach((tr) => { ents[ymd][tr.key][slot] = String(vals[tr.key]); });
+              ['out', 'wx', 'rain'].forEach((k) => { if (f && f[k][slot]) ents[ymd][k][slot] = f[k][slot]; });
+              if (!isValidNum(ents[ymd].out[slot]) || !ents[ymd].wx[slot]) {
+                if (!wxTried) { wxTried = true; wxd = await fetchWeatherDay(ymd); }
+                if (wxd) {
+                  const t = wxd.temp[h];
+                  if (!isValidNum(ents[ymd].out[slot]) && t !== undefined) ents[ymd].out[slot] = String(roundTemp(t));
+                  if (!ents[ymd].wx[slot] && wxd.code[h] !== undefined) {
+                    ents[ymd].wx[slot] = wmoLabel(wxd.code[h]);
+                    if (isRainCode(wxd.code[h]) && wxd.precip[h] !== undefined) ents[ymd].rain[slot] = String(roundTemp(wxd.precip[h]));
+                  }
+                }
+              }
+              ents[ymd].auto[slot] = '1';
+              (slotsChanged[ymd] = slotsChanged[ymd] || []).push(slot);
+              autoList.push(`${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))} ${h}시`);
+            }
+          }
+          const changedYmds = Object.keys(slotsChanged);
+          if (changedYmds.length === 0) return;
+          const savedTs = Date.now();
+          const patch = {};
+          changedYmds.forEach((ymd) => {
+            const e = ents[ymd];
+            const cleaned = {};
+            ['t200', 't250', 't600', 'out', 'rain'].forEach((k) => {
+              cleaned[k] = e[k].map((v) => (isValidNum(v) ? Number(v) : ''));
+            });
+            cleaned.wx = e.wx;
+            cleaned.auto = e.auto;
+            patch[ymd] = { ...cleaned, savedAt: savedTs };
+          });
+          setWorkspace((prev) => {
+            const updated = { ...prev, tempByDate: { ...(prev.tempByDate || {}), ...patch } };
+            workspaceRef.current = updated;
+            return updated;
+          });
+          // 입력 화면에 열려 있는 날이면 자동 저장된 시간대 값을 화면에도 반영
+          if (slotsChanged[tempYmd]) {
+            const e = ents[tempYmd];
+            setFormTemp((prev) => {
+              const next = { ...prev };
+              ['t200', 't250', 't600', 'out', 'wx', 'rain', 'auto'].forEach((k) => {
+                next[k] = prev[k].map((v, i) => (slotsChanged[tempYmd].includes(i) ? e[k][i] : v));
+              });
+              return next;
+            });
+          }
+          const ok = await saveCloudPatch({ tempEntries: patch }, { summaryNote: `변압기 온도 자동 저장 (${autoList.join(', ')})`, silent: true });
+          if (ok !== false) showToastMsg(`${autoList.join(', ')} 변압기 온도가 1시간 안에 입력되지 않아 전값으로 자동 저장했습니다.`, 'warn');
+        } finally {
+          autoTempBusyRef.current = false;
+        }
+      };
+      autoTempFnRef.current = runAutoTempSave;
+      useEffect(() => {
+        const run = () => { if (autoTempFnRef.current) autoTempFnRef.current(); };
+        const first = setTimeout(run, 6000);
+        const timer = setInterval(run, 60000);
+        const onVis = () => { if (document.visibilityState === 'visible') run(); };
+        document.addEventListener('visibilitychange', onVis);
+        return () => {
+          clearTimeout(first);
+          clearInterval(timer);
+          document.removeEventListener('visibilitychange', onVis);
+        };
+      }, []);
 
       const copyCellValues = async (vals, dir, label) => {
         const text = vals.map((v) => (isValidNum(v) ? String(v) : '')).join(dir === 'v' ? '\n' : '\t');
@@ -2171,13 +2516,8 @@
         const tRaw = workspace.tempByDate?.[metrics.ymd];
         if (tRaw) {
           const t = normTemp(tRaw);
-          if (Object.values(t).some((arr) => arr.some(isValidNum))) {
-            const cellV = (v) => (isValidNum(v) ? v : '');
-            blocks.push([
-              ['변압기(℃)', ...TEMP_SLOTS.map((h) => `${h}시`)],
-              ...TEMP_TRAFOS.map((tr) => [tr.label, ...t[tr.key].map(cellV)]),
-              ['실외', ...t.out.map(cellV)],
-            ]);
+          if (tempHasData(t)) {
+            blocks.push(tempRowsByTime(t));
           }
         }
 
@@ -2839,7 +3179,8 @@
 
                       {(() => {
                         const doneTemp = workspace.tempByDate?.[savedDayMetrics.ymd] ? normTemp(workspace.tempByDate[savedDayMetrics.ymd]) : null;
-                        const doneHas = doneTemp ? Object.values(doneTemp).some((a) => a.some(isValidNum)) : false;
+                        const doneHas = doneTemp ? tempHasData(doneTemp) : false;
+                        const doneHasWx = tempHasWeather(doneTemp);
                         if (!doneHas) {
                           return (
                             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-rose-300 bg-rose-50/50 px-3 py-2.5">
@@ -2859,27 +3200,35 @@
                             <table style={{ userSelect: 'text', WebkitUserSelect: 'text' }} className="w-full border-collapse bg-white shadow-sm text-sm sm:text-lg select-text">
                               <thead>
                                 <tr className="bg-rose-700 text-white font-extrabold">
-                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 변압기(℃)</th>
-                                  {TEMP_SLOTS.map((h) => (
-                                    <th key={h} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{h}시</th>
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 시간</th>
+                                  {TEMP_TRAFOS.map((tr) => (
+                                    <th key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{tr.label}</th>
                                   ))}
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-sky-700">실외(℃)</th>
+                                  {doneHasWx && (
+                                    <>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">날씨</th>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">강우(mm)</th>
+                                    </>
+                                  )}
                                 </tr>
                               </thead>
                               <tbody className="font-mono font-bold">
-                                {TEMP_TRAFOS.map((tr) => (
-                                  <tr key={tr.key}>
-                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{tr.label}</td>
-                                    {TEMP_SLOTS.map((h, i) => (
-                                      <td key={h} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
+                                {TEMP_SLOTS.map((h, i) => (
+                                  <tr key={h}>
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{h}시</td>
+                                    {TEMP_TRAFOS.map((tr) => (
+                                      <td key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
                                     ))}
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-sky-50 text-sky-900">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
+                                    {doneHasWx && (
+                                      <>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center font-sans bg-amber-50 text-amber-900 whitespace-nowrap">{doneTemp.wx[i] ? `${wxIcon(doneTemp.wx[i])} ${doneTemp.wx[i]}` : '-'}</td>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-amber-50 text-amber-900">{isValidNum(doneTemp.rain[i]) ? doneTemp.rain[i] : '-'}</td>
+                                      </>
+                                    )}
                                   </tr>
                                 ))}
-                                <tr className="bg-sky-50 text-sky-900">
-                                  <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-sky-100">실외</td>
-                                  {TEMP_SLOTS.map((h, i) => (
-                                    <td key={h} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
-                                  ))}
-                                </tr>
                               </tbody>
                             </table>
                           </div>
@@ -3267,6 +3616,43 @@
               const outBase = formTemp.out[tempSlot];
               return (
                 <div className="space-y-4">
+                  {/* 현재 날씨 (상단 고정) */}
+                  <div style={{ top: headerH }} className="sticky z-20 rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 to-amber-50 p-3 sm:p-4 shadow-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-sky-900">📍 {OUTDOOR_COORD.name} 현재 날씨</div>
+                      <button
+                        type="button"
+                        onClick={() => { fetchLiveWx(); fetchOutdoor(tempYmd, true); }}
+                        className="text-[11px] font-extrabold text-sky-800 px-2 py-1 rounded-lg bg-white border border-sky-300 active:scale-95"
+                      >
+                        🔄 새로고침
+                      </button>
+                    </div>
+                    {liveWx && liveWx.ok ? (
+                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                        <span className="text-xl sm:text-2xl font-extrabold text-slate-900">
+                          {wmoIcon(liveWx.code) || '🌡️'} {wmoLabel(liveWx.code) || '-'}
+                        </span>
+                        <span className="text-2xl sm:text-3xl font-mono font-extrabold text-sky-800">{roundTemp(liveWx.temp)}℃</span>
+                        <span className="text-base font-mono font-extrabold text-amber-800">강우 {roundTemp(liveWx.precip || 0)}mm</span>
+                        <span className="text-[11px] text-slate-500">{liveWx.time} 기준 · 강우는 직전 1시간</span>
+                      </div>
+                    ) : (
+                      <div className="mt-1.5 text-sm font-bold text-slate-500">
+                        {liveWx && liveWx.status === 'fail' ? '⚠ 날씨를 불러오지 못했습니다. 🔄 새로고침을 눌러 주세요.' : '🔄 불러오는 중…'}
+                      </div>
+                    )}
+                    <div className="mt-2 pt-2 border-t border-sky-200/70 text-xs sm:text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-extrabold text-slate-800">📝 {slotHour}시 기록</span>
+                      <span className="font-mono font-bold text-sky-800">{isValidNum(formTemp.out[tempSlot]) ? `${formTemp.out[tempSlot]}℃` : '-'}</span>
+                      <span className="font-bold text-amber-800">{formTemp.wx[tempSlot] ? `${wxIcon(formTemp.wx[tempSlot])} ${formTemp.wx[tempSlot]}` : '-'}</span>
+                      <span className="font-mono font-bold text-amber-800">{isValidNum(formTemp.rain[tempSlot]) ? `강우 ${formTemp.rain[tempSlot]}mm` : '강우 없음'}</span>
+                      <span className="text-[11px] text-slate-500">
+                        {outStatus === 'loading' ? '🔄 기록값 불러오는 중…' : outStatus === 'ok' ? '✅ 자동 기록됨 (저장 시 함께 저장)' : outStatus === 'fail' ? '⚠ 기록값 불러오기 실패' : outStatus === 'future' ? '아직 오지 않은 날짜' : ''}
+                      </span>
+                    </div>
+                  </div>
+
                   {/* 일자 */}
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4">
                     <div className="flex items-center justify-between mb-2.5">
@@ -3386,35 +3772,6 @@
                         );
                       })}
 
-                      {/* 실외온도 */}
-                      <div className="bg-sky-50/70 rounded-xl p-3 border border-sky-200">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm font-extrabold text-sky-950">☁️ 실외온도 ({OUTDOOR_COORD.name})</span>
-                          <span className="text-[11px] font-bold text-sky-800">
-                            {outStatus === 'loading' ? '🔄 불러오는 중…' : outStatus === 'ok' ? '✅ 자동 입력됨' : outStatus === 'fail' ? '⚠ 불러오기 실패 · 직접 입력' : outStatus === 'future' ? '아직 지나지 않은 시간' : ''}
-                          </span>
-                        </div>
-                        <div className="flex items-stretch gap-2">
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            value={outBase}
-                            onChange={(e) => setTempVal('out', tempSlot, cleanNumericInput(e.target.value))}
-                            placeholder="℃"
-                            className="min-w-0 w-full py-2.5 text-center rounded-xl border border-sky-300 text-2xl font-mono font-extrabold bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => fetchOutdoor(tempYmd, true)}
-                            className="shrink-0 px-3 rounded-xl border border-sky-300 bg-white text-sky-800 text-xs font-extrabold hover:bg-sky-50 active:scale-95"
-                          >
-                            🌐 자동
-                            <br />
-                            불러오기
-                          </button>
-                        </div>
-                      </div>
                     </div>
 
                     <button
@@ -3424,6 +3781,9 @@
                     >
                       {isTempDirty ? '💾 변압기 온도 저장' : tSavedObj ? '✅ 저장됨 · 다시 저장' : '💾 변압기 온도 저장'}
                     </button>
+                    <p className="mt-2 text-[11px] text-slate-500 text-center">
+                      ※ 일부 변압기만 입력하고 저장하면, 입력하지 않은 변압기는 직전 시간 값으로 함께 저장됩니다. 실외온도·날씨·강우량은 위쪽 날씨 안내에서 자동으로 불러와 함께 기록됩니다.
+                    </p>
                   </div>
 
                   {/* 하루 요약 표 */}
@@ -3438,6 +3798,8 @@
                               <th key={tr.key} className="border border-slate-700 px-2 py-1.5">{tr.label}</th>
                             ))}
                             <th className="border border-slate-700 px-2 py-1.5 bg-sky-800">실외</th>
+                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">날씨</th>
+                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">강우</th>
                             <th className="border border-slate-700 px-2 py-1.5">저장</th>
                           </tr>
                         </thead>
@@ -3449,14 +3811,16 @@
                                 <td key={tr.key} className="border border-slate-200 px-2 py-1.5 font-mono">{isValidNum(formTemp[tr.key][i]) ? formTemp[tr.key][i] : '-'}</td>
                               ))}
                               <td className="border border-slate-200 px-2 py-1.5 font-mono text-sky-800">{isValidNum(formTemp.out[i]) ? formTemp.out[i] : '-'}</td>
+                              <td className="border border-slate-200 px-2 py-1.5 text-amber-800 whitespace-nowrap">{formTemp.wx[i] ? `${wxIcon(formTemp.wx[i])} ${formTemp.wx[i]}` : '-'}</td>
+                              <td className="border border-slate-200 px-2 py-1.5 font-mono text-amber-800">{isValidNum(formTemp.rain[i]) ? `${formTemp.rain[i]}mm` : '-'}</td>
                               {(() => {
                                 const savedT = normTemp(workspace.tempByDate?.[tempYmd]);
                                 const keys = ['t200', 't250', 't600', 'out'];
-                                const hasVal = keys.some((k) => isValidNum(formTemp[k][i]));
-                                const same = keys.every((k) => (formTemp[k][i] || '') === (savedT[k][i] || ''));
+                                const hasVal = keys.some((k) => isValidNum(formTemp[k][i])) || Boolean(formTemp.wx[i]) || isValidNum(formTemp.rain[i]);
+                                const same = keys.every((k) => (formTemp[k][i] || '') === (savedT[k][i] || '')) && (formTemp.wx[i] || '') === (savedT.wx[i] || '') && (formTemp.rain[i] || '') === (savedT.rain[i] || '');
                                 return (
                                   <td className={`border border-slate-200 px-2 py-1.5 text-xs font-extrabold ${hasVal ? (same ? 'text-emerald-600' : 'text-amber-600') : 'text-slate-300'}`}>
-                                    {hasVal ? (same ? '✔' : '미저장') : '-'}
+                                    {hasVal ? (same ? (formTemp.auto && formTemp.auto[i] === '1' ? '⏱ 자동' : '✔') : '미저장') : '-'}
                                   </td>
                                 );
                               })()}
@@ -3546,7 +3910,7 @@
                       }`}
                     >
                       지하수 주기 시트 ({selMonthNum}/15 ~ 익월14일)</button><button type='button' onClick={() => setSheetSubView('analytics')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'analytics' ? 'bg-violet-700 text-white' : 'bg-violet-50 text-violet-800'}`}>📈 추이·분석
-                    </button><button type='button' onClick={() => setSheetSubView('aiDaily')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'aiDaily' ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-800'}`}>🤖 AI 하루 분석</button>
+                    </button><button type='button' onClick={() => setSheetSubView('aiDaily')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'aiDaily' ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-800'}`}>🤖 AI 하루 분석</button><button type='button' onClick={() => setSheetSubView('weather')} className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold ${sheetSubView === 'weather' ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800'}`}>🌦️ 날씨</button>
                   </div>
                   <div className="text-xs text-slate-500">※ 금일 줄의 빈 칸(노란 입력칸)에 바로 입력하거나, 한셀에서 3칸을 복사해 첫 칸에 붙여넣을 수 있습니다. (여러 줄을 복사하면 다음 날짜로 이어서 입력, 이미 입력된 칸은 유지) 기록 삭제는 일자 칸의 [🗑 삭제] 버튼을 사용하세요.</div>
                 </div>
@@ -3662,6 +4026,7 @@
                 {sheetSubView === 'analytics' && <AnalyticsView workspace={workspace} ym={selectedYm} />}
                 {sheetSubView === 'aiDaily' && <AiDailyView workspace={workspace} ym={selectedYm} day={selectedDay} />}
                 {sheetSubView === 'tempView' && <TempAnalysisView workspace={workspace} ym={selectedYm} day={selectedDay} />}
+                {sheetSubView === 'weather' && <WeatherView ym={selectedYm} day={selectedDay} />}
 
                 {sheetSubView === 'waterCycle' && (
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
@@ -3997,7 +4362,61 @@
       const [testState, setTestState] = useState('idle');
       const [testMsg, setTestMsg] = useState('');
 
-      const rulesSnippet = `{\n  "rules": {\n    ".read": true,\n    ".write": true\n  }\n}`;
+      const [authApiKey, setAuthApiKey] = useState(
+        gumchimAuth.apiKey() || (window.__BAKED_CLOUD_CONFIG__ && window.__BAKED_CLOUD_CONFIG__.apiKey) || ''
+      );
+      const [authEmail, setAuthEmail] = useState(gumchimAuth.email() || '');
+      const [authPw, setAuthPw] = useState('');
+      const [authMsg, setAuthMsg] = useState('');
+      const [authBusy, setAuthBusy] = useState(false);
+      const [signedInEmail, setSignedInEmail] = useState(gumchimAuth.isSignedIn() ? gumchimAuth.email() : '');
+      const [ownerEmailsInput, setOwnerEmailsInput] = useState(gumchimAuth.email() || '');
+
+      const rulesSnippet = useMemo(() => {
+        const emails = ownerEmailsInput
+          .split(',')
+          .map((x) => x.trim().toLowerCase().replace(/[^a-z0-9@._+\-]/g, ''))
+          .filter(Boolean);
+        const list = emails.length ? emails : ['내이메일@example.com'];
+        const cond = 'auth != null && (' + list.map((e) => "auth.token.email === '" + e + "'").join(' || ') + ')';
+        return JSON.stringify(
+          {
+            rules: {
+              '.read': false,
+              '.write': false,
+              gumchim_workspaces: { '.read': cond, '.write': cond },
+            },
+          },
+          null,
+          2
+        );
+      }, [ownerEmailsInput]);
+
+      const handleSignIn = async () => {
+        const k = authApiKey.trim();
+        const em = authEmail.trim().toLowerCase();
+        if (!k || !em || !authPw) { setAuthMsg('웹 API 키, 이메일, 비밀번호를 모두 입력해 주세요.'); return; }
+        setAuthBusy(true);
+        setAuthMsg('로그인 중...');
+        try {
+          await gumchimAuth.signIn(k, em, authPw);
+          setSignedInEmail(em);
+          setAuthPw('');
+          setAuthMsg('✅ 로그인 완료. 아래에서 연결 테스트를 눌러주세요.');
+          window.__gumchimAuthHinted = false;
+        } catch (e) {
+          const code = String((e && e.message) || e);
+          setAuthMsg(
+            '❌ 로그인 실패 (' + code + '): ' +
+              (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(code)
+                ? '이메일/비밀번호를 확인하세요. 콘솔 Authentication에서 사용자를 먼저 추가해야 합니다.'
+                : /API_KEY|PERMISSION|OPERATION_NOT_ALLOWED/.test(code)
+                ? '웹 API 키 또는 이메일/비밀번호 로그인 사용 설정을 확인하세요.'
+                : '다시 시도해 주세요.')
+          );
+        }
+        setAuthBusy(false);
+      };
 
       const autoExtractedProjId = useMemo(() => {
         if (projectIdInput.trim()) return projectIdInput.trim();
@@ -4019,7 +4438,7 @@
         setTestState('testing');
         setTestMsg('Firebase 서버와 통신 테스트 중...');
         try {
-          const checkRes = await fetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`);
+          const checkRes = await rtdbFetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`);
           if (!checkRes.ok) throw new Error('HTTP ' + checkRes.status);
           const existing = await checkRes.json();
           if (!existing) {
@@ -4027,7 +4446,7 @@
               lastSavedNote: '초기 데이터 업로드 완료',
               updatedTimeStr: getKSTParts().hms,
             });
-            const putRes = await fetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`, {
+            const putRes = await rtdbFetch(`${cleaned}/gumchim_workspaces/${encodeURIComponent(syncCode)}.json`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(initDoc),
@@ -4046,7 +4465,7 @@
           const em = String((err && err.message) || err);
           setTestMsg(
             em.startsWith('HTTP')
-              ? `❌ 연결 실패 (${em}): 401·403은 규칙(Rules) 차단, 404는 주소 오타일 가능성이 큽니다. [규칙 복사] 내용을 규칙 탭에 붙여넣고 [게시]를 눌러주세요.`
+              ? `❌ 연결 실패 (${em}): 401·403은 규칙(Rules) 차단, 404는 주소 오타일 가능성이 큽니다. 로그인 여부와 [규칙 복사] 내용 게시 여부를 확인해 주세요.`
               : `❌ 서버에 접속하지 못했습니다 (${em}). 주소 오타이거나, 외부 접속이 막힌 미리보기 화면일 수 있습니다. 원본 파일이나 배포한 주소에서 다시 시도해 주세요.`
           );
         }
@@ -4087,13 +4506,78 @@
 
                 <ol className="list-decimal list-inside space-y-1 text-slate-700 text-xs leading-relaxed">
                   <li><strong>Firebase 콘솔</strong> → 프로젝트 선택(또는 생성) → <strong>[빌드] → [Realtime Database]</strong> 생성</li>
-                  <li>상단 <strong>[규칙(Rules)]</strong> 탭에 아래 <code>규칙 복사</code> 내용을 붙여넣고 <strong>[게시]</strong> 클릭</li>
+                  <li><strong>[빌드] → [Authentication]</strong> → 로그인 방법에서 <strong>이메일/비밀번호</strong> 사용 설정 → [사용자] 탭에서 <strong>내 계정 추가</strong></li>
+                  <li>Authentication <strong>[설정] → [사용자 작업]</strong>에서 <strong>계정 생성(가입) 허용을 해제</strong>하세요 (남이 계정을 만드는 것 방지)</li>
+                  <li>프로젝트 설정(⚙️) → 일반 → <strong>웹 API 키</strong>를 아래에 입력하고 로그인</li>
+                  <li>아래 <strong>[규칙 복사]</strong> 내용을 Realtime Database <strong>[규칙]</strong> 탭에 붙여넣고 <strong>[게시]</strong></li>
                   <li>데이터 탭 상단의 <code>https://...firebaseio.com</code> (또는 <code>.firebasedatabase.app</code>) 주소를 붙여넣고 테스트하세요.</li>
                 </ol>
 
+                <div className="bg-white rounded-xl p-3 border border-emerald-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-slate-700">🔐 로그인 {signedInEmail ? '(로그인됨: ' + signedInEmail + ')' : '(필수)'}</div>
+                  <input
+                    type="text"
+                    value={authApiKey}
+                    onChange={(e) => setAuthApiKey(e.target.value)}
+                    placeholder="Firebase 웹 API 키 (AIza...)"
+                    autoComplete="off"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="email"
+                      value={authEmail}
+                      onChange={(e) => { setAuthEmail(e.target.value); if (!ownerEmailsInput) setOwnerEmailsInput(e.target.value); }}
+                      placeholder="이메일"
+                      autoComplete="username"
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="password"
+                      value={authPw}
+                      onChange={(e) => setAuthPw(e.target.value)}
+                      placeholder="비밀번호"
+                      autoComplete="current-password"
+                      className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSignIn}
+                      disabled={authBusy}
+                      className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
+                    >
+                      {authBusy ? '확인 중...' : '로그인'}
+                    </button>
+                    {signedInEmail && (
+                      <button
+                        type="button"
+                        onClick={() => { gumchimAuth.signOut(); setSignedInEmail(''); setAuthMsg('로그아웃되었습니다.'); }}
+                        className="px-3 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold"
+                      >
+                        로그아웃
+                      </button>
+                    )}
+                  </div>
+                  {authMsg && <div className="text-[11px] font-bold text-slate-700">{authMsg}</div>}
+                  <p className="text-[10px] text-slate-500">웹 API 키는 공개되어도 되는 값입니다. 비밀번호는 저장하지 않고, 로그인 토큰만 이 기기에 보관됩니다.</p>
+                </div>
+
+                <div className="bg-white rounded-xl p-3 border border-emerald-200 space-y-1.5">
+                  <div className="text-[11px] font-extrabold text-slate-700">📋 접근을 허용할 이메일 (여러 명이면 쉼표로 구분)</div>
+                  <input
+                    type="text"
+                    value={ownerEmailsInput}
+                    onChange={(e) => setOwnerEmailsInput(e.target.value)}
+                    placeholder="me@example.com, partner@example.com"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+
                 <div className="bg-white rounded-xl p-2.5 border border-emerald-200 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-600">
-                    💡 영구 규칙 (<code>.read: true, .write: true</code>)
+                    💡 보안 규칙 (로그인한 허용 이메일만 읽기/쓰기)
                   </span>
                   <button
                     type="button"
@@ -4760,6 +5244,229 @@
               </span>
             ))}
           </div>
+        </div>
+      );
+    }
+
+    // 날씨 기간 조회 (과거: archive, 최근 약 90일: forecast) → { 'YYYY-MM-DD': { 시: { t, c, p } } }
+    const WX_RANGE_CACHE = {};
+    async function fetchWeatherRange(startYmd, endYmd) {
+      const todayYmd = getKSTParts().ymd;
+      const end = endYmd > todayYmd ? todayYmd : endYmd;
+      if (startYmd > end) return {};
+      const base = `latitude=${OUTDOOR_COORD.lat}&longitude=${OUTDOOR_COORD.lon}&hourly=temperature_2m,weather_code,precipitation&timezone=Asia%2FSeoul`;
+      const merged = {};
+      let got = false;
+      const ingest = (js) => {
+        const hr = js?.hourly;
+        if (!hr || !hr.time) return;
+        hr.time.forEach((tm, i) => {
+          const ymd = String(tm).slice(0, 10);
+          const h = Number(String(tm).slice(11, 13));
+          const t = hr.temperature_2m?.[i];
+          if (t === null || t === undefined) return;
+          merged[ymd] = merged[ymd] || {};
+          if (!merged[ymd][h]) {
+            merged[ymd][h] = { t, c: hr.weather_code?.[i], p: hr.precipitation?.[i] };
+            got = true;
+          }
+        });
+      };
+      try {
+        const r = await fetch(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${startYmd}&end_date=${end}`);
+        if (r.ok) ingest(await r.json());
+      } catch (e) {}
+      const minForecast = shiftDateYMD(todayYmd, -88);
+      const fs = startYmd > minForecast ? startYmd : minForecast;
+      if (fs <= end) {
+        try {
+          const r = await fetch(`https://api.open-meteo.com/v1/forecast?${base}&start_date=${fs}&end_date=${end}`);
+          if (r.ok) ingest(await r.json());
+        } catch (e) {}
+      }
+      return got ? merged : null;
+    }
+    // 3시간 구간(h0~h0+2시): 기온=구간 시작 시각, 날씨=구간 중 가장 심한 날씨, 강우량=3시간 합계
+    function wxBlock(dayData, h0) {
+      const hrs = [h0, h0 + 1, h0 + 2].map((h) => dayData?.[h]).filter(Boolean);
+      if (hrs.length === 0) return null;
+      const first = dayData?.[h0] || hrs[0];
+      const codes = hrs.map((x) => x.c).filter((c) => c !== null && c !== undefined);
+      const rain = hrs.reduce((a, x) => a + (x.p || 0), 0);
+      return { t: first.t, code: codes.length ? Math.max(...codes) : null, rain: Math.round(rain * 10) / 10 };
+    }
+
+    function WeatherView({ ym, day }) {
+      const dim = getDaysInMonth(ym);
+      const WX_HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
+      const [mode, setMode] = useState('day');
+      const [selDay, setSelDay] = useState(() => Math.min(Math.max(day || 1, 1), dim));
+      useEffect(() => { setSelDay((d) => Math.min(d, dim)); }, [ym, dim]);
+      const [data, setData] = useState(null); // null: 불러오는 중, false: 실패
+      const [nonce, setNonce] = useState(0);
+      useEffect(() => {
+        let cancelled = false;
+        const todayYmd = getKSTParts().ymd;
+        const first = `${ym}-01`;
+        const last = `${ym}-${String(dim).padStart(2, '0')}`;
+        const cached = WX_RANGE_CACHE[ym];
+        if (cached && (last < todayYmd || Date.now() - cached.ts < 10 * 60 * 1000)) {
+          setData(cached.data);
+          return undefined;
+        }
+        setData(null);
+        fetchWeatherRange(first, last).then((r) => {
+          if (cancelled) return;
+          if (r) {
+            WX_RANGE_CACHE[ym] = { ts: Date.now(), data: r };
+            setData(r);
+          } else setData(false);
+        });
+        return () => { cancelled = true; };
+      }, [ym, nonce]);
+
+      const nowK = getKSTParts();
+      const ymdOf = (d) => `${ym}-${String(d).padStart(2, '0')}`;
+      const isFuture = (ymd, h0) => ymd > nowK.ymd || (ymd === nowK.ymd && h0 > nowK.hour);
+      const f1 = (v) => (v === null || v === undefined ? '-' : (Math.round(v * 10) / 10).toFixed(1));
+      const wk = ['일', '월', '화', '수', '목', '금', '토'];
+      const wdOf = (d) => wk[new Date(`${ymdOf(d)}T00:00:00+09:00`).getDay()];
+      const hh = (h) => String(h).padStart(2, '0');
+
+      const dayStats = (d) => {
+        const dd = data && data[ymdOf(d)];
+        if (!dd) return null;
+        const hrs = Object.entries(dd).map(([h, x]) => ({ h: Number(h), ...x })).filter((x) => !isFuture(ymdOf(d), x.h));
+        if (!hrs.length) return null;
+        const ts = hrs.map((x) => x.t);
+        return {
+          max: Math.max(...ts),
+          min: Math.min(...ts),
+          avg: ts.reduce((a, b) => a + b, 0) / ts.length,
+          rain: Math.round(hrs.reduce((a, x) => a + (x.p || 0), 0) * 10) / 10,
+        };
+      };
+
+      const Cell = ({ b }) => (
+        <td className="border border-slate-200 px-1.5 py-1 text-center align-top whitespace-nowrap">
+          {b ? (
+            <>
+              <div className="text-sm font-bold">{wmoIcon(b.code)} <span className="font-mono text-sky-800">{f1(b.t)}℃</span></div>
+              <div className="text-[10px] text-slate-600">{wmoLabel(b.code) || '-'}</div>
+              {b.rain > 0 && <div className="text-[11px] font-mono font-bold text-blue-700">💧{b.rain}mm</div>}
+            </>
+          ) : <span className="text-slate-300">-</span>}
+        </td>
+      );
+
+      const mNum = Number(ym.slice(5));
+      const st = dayStats(selDay);
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={() => setMode('day')} className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold ${mode === 'day' ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800'}`}>일별 상세</button>
+                <button type="button" onClick={() => setMode('month')} className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold ${mode === 'month' ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800'}`}>{mNum}월 전체</button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {mode === 'day' && (
+                  <>
+                    <button type="button" onClick={() => setSelDay((d) => Math.max(1, d - 1))} className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-sm font-bold">◀</button>
+                    <select value={selDay} onChange={(e) => setSelDay(Number(e.target.value))} className="px-2 py-1.5 rounded-lg border border-slate-300 text-sm font-bold bg-white">
+                      {Array.from({ length: dim }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>{mNum}월 {d}일 ({wdOf(d)})</option>
+                      ))}
+                    </select>
+                    <button type="button" onClick={() => setSelDay((d) => Math.min(dim, d + 1))} className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-sm font-bold">▶</button>
+                  </>
+                )}
+                <button type="button" onClick={() => { delete WX_RANGE_CACHE[ym]; setNonce((n) => n + 1); }} className="px-2.5 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-800 text-xs font-extrabold">🔄 새로고침</button>
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              📍 {OUTDOOR_COORD.name} · 3시간 단위 (예: 09시 = 09~12시) · 기온은 구간 시작 시각 기준, 날씨는 3시간 중 가장 심한 날씨, 강우량은 3시간 합계 (눈은 녹은 물 환산) · 자료: Open-Meteo
+            </div>
+          </div>
+
+          {data === null && <div className="bg-white rounded-2xl p-6 border border-slate-200 text-center text-sm font-bold text-slate-500">🔄 날씨를 불러오는 중…</div>}
+          {data === false && <div className="bg-white rounded-2xl p-6 border border-rose-200 text-center text-sm font-bold text-rose-700">⚠ 날씨를 불러오지 못했습니다. 인터넷 연결을 확인하고 🔄 새로고침을 눌러 주세요.</div>}
+
+          {data && mode === 'day' && (
+            <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-sm">
+              <h3 className="text-sm font-extrabold text-slate-900 mb-2">{mNum}월 {selDay}일 ({wdOf(selDay)}) 3시간 날씨</h3>
+              {st && (
+                <div className="mb-3 flex flex-wrap gap-2 text-xs font-bold">
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800">최고 {f1(st.max)}℃</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800">최저 {f1(st.min)}℃</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">평균 {f1(st.avg)}℃</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800">강우 합계 {st.rain}mm</span>
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-center border-collapse">
+                  <thead>
+                    <tr className="bg-slate-800 text-white">
+                      <th className="border border-slate-700 px-3 py-2">시간</th>
+                      <th className="border border-slate-700 px-3 py-2">날씨</th>
+                      <th className="border border-slate-700 px-3 py-2">기온(℃)</th>
+                      <th className="border border-slate-700 px-3 py-2">강우량(mm)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {WX_HOURS.map((h0) => {
+                      const ymd = ymdOf(selDay);
+                      const b = isFuture(ymd, h0) ? null : wxBlock(data[ymd], h0);
+                      return (
+                        <tr key={h0} className="bg-white">
+                          <td className="border border-slate-200 px-3 py-2 font-extrabold bg-slate-50 whitespace-nowrap">{hh(h0)}~{hh(h0 + 3)}시</td>
+                          <td className="border border-slate-200 px-3 py-2 font-bold whitespace-nowrap">{b ? `${wmoIcon(b.code)} ${wmoLabel(b.code) || '-'}` : '-'}</td>
+                          <td className="border border-slate-200 px-3 py-2 font-mono font-bold text-sky-800">{b ? f1(b.t) : '-'}</td>
+                          <td className="border border-slate-200 px-3 py-2 font-mono font-bold text-blue-700">{b ? (b.rain > 0 ? b.rain : '0') : '-'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {data && mode === 'month' && (
+            <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-sm">
+              <h3 className="text-sm font-extrabold text-slate-900 mb-2">{mNum}월 3시간 날씨 (날짜 × 시간)</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="bg-slate-800 text-white">
+                      <th className="border border-slate-700 px-2 py-2 sticky left-0 bg-slate-800">날짜</th>
+                      {WX_HOURS.map((h0) => (
+                        <th key={h0} className="border border-slate-700 px-2 py-2 whitespace-nowrap">{hh(h0)}시</th>
+                      ))}
+                      <th className="border border-slate-700 px-2 py-2 whitespace-nowrap">최고/최저</th>
+                      <th className="border border-slate-700 px-2 py-2 whitespace-nowrap">강우 합계</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.from({ length: dim }, (_, i) => i + 1).map((d) => {
+                      const ymd = ymdOf(d);
+                      const s2 = dayStats(d);
+                      return (
+                        <tr key={d} className={ymd === nowK.ymd ? 'bg-amber-50' : 'bg-white'}>
+                          <td className="border border-slate-200 px-2 py-1 font-extrabold bg-slate-50 sticky left-0 whitespace-nowrap">{d}일({wdOf(d)})</td>
+                          {WX_HOURS.map((h0) => (
+                            <Cell key={h0} b={isFuture(ymd, h0) ? null : wxBlock(data[ymd], h0)} />
+                          ))}
+                          <td className="border border-slate-200 px-2 py-1 text-center font-mono text-xs whitespace-nowrap">{s2 ? `${f1(s2.max)} / ${f1(s2.min)}` : '-'}</td>
+                          <td className="border border-slate-200 px-2 py-1 text-center font-mono text-xs font-bold text-blue-700 whitespace-nowrap">{s2 ? `${s2.rain}mm` : '-'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
