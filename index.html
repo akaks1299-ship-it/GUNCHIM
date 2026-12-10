@@ -1338,9 +1338,9 @@
           if (!res.ok) throw new Error((d && d.error && d.error.message) || 'LOGIN_FAILED');
           apply(apiKey, email, d);
         },
-        signOut() { st = null; save(); },
+        signOut() { if (st) { st = { apiKey: st.apiKey, email: st.email }; save(); } }, // 키·이메일은 남기고 로그인 토큰만 삭제
         async getToken() {
-          if (!st) return null;
+          if (!st || !st.refreshToken) return null;
           if (st.idToken && Date.now() < st.expiresAt) return st.idToken;
           const keep = { apiKey: st.apiKey, email: st.email };
           const res = await fetch('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(keep.apiKey), {
@@ -1349,7 +1349,7 @@
             body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(st.refreshToken),
           });
           const d = await res.json();
-          if (!res.ok) { st = null; save(); return null; }
+          if (!res.ok) { st = { apiKey: keep.apiKey, email: keep.email }; save(); return null; } // 토큰만 폐기, 키·이메일은 유지
           apply(keep.apiKey, keep.email, d);
           return st.idToken;
         },
