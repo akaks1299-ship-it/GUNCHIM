@@ -1398,7 +1398,7 @@
     // =========================================================================
     // 변압기 온도 검침 (200 / 250 / 600 · 9, 12, 15, 18, 21시 · 실외온도 자동)
     // =========================================================================
-    const TEST_PAGE_URL = '1.html';   // 상단 '테스트' 버튼이 이동할 페이지(같은 폴더의 1.html)
+    const GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1vQXTgqfqfjT1CmknF2cWfxeHsTpH-tv0rAs41oFaufg/edit?gid=1770903618#gid=1770903618'; // 상단 '구글시트' 버튼 링크
     const TEMP_SLOTS = [9, 12, 15, 18, 21];
     const TEMP_TRAFOS = [
       { key: 't200', label: '200' },
@@ -2292,11 +2292,10 @@
         setLiveWx(r ? { ...r, ok: true } : { ok: false, status: 'fail' });
       };
       useEffect(() => {
-        if (activeTab !== 'temp') return;
         fetchLiveWx();
         const timer = setInterval(fetchLiveWx, 10 * 60 * 1000);
         return () => clearInterval(timer);
-      }, [activeTab]);
+      }, []);
 
       useEffect(() => {
         if (activeTab !== 'temp') return;
@@ -2529,23 +2528,6 @@
         }
       };
 
-      const handleExportExcel = () => {
-        try {
-          const blob = generateExcelWorkbookBlob(workspace, selectedYm);
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `월검침통합시트_${selectedYm}_${syncCode}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-          showToastMsg(`${selectedYm} 엑셀(.xlsx) 파일 다운로드가 완료되었습니다.`);
-        } catch (err) {
-          showToastMsg('엑셀 파일 생성 중 오류가 발생했습니다.', 'warn');
-        }
-      };
-
       const handleDownloadJsonBackup = () => {
         const kst = getKSTParts();
         const payload = { exportedAt: new Date().toISOString(), syncCode, workspace };
@@ -2697,15 +2679,22 @@
                       : '산업(×1) · 일반(×720) · 지하수'}
                   </p>
                 </div>
+                <div className="flex items-center gap-1.5 sm:gap-2 ml-1 sm:ml-3 pl-2 sm:pl-3 border-l border-slate-700 text-[11px] sm:text-sm whitespace-nowrap">
+                  {liveWx && liveWx.ok ? (
+                    <>
+                      <span>{wmoIcon(liveWx.code) || '🌡️'}</span>
+                      <span className="font-mono font-extrabold text-amber-300 text-sm sm:text-lg">{roundTemp(liveWx.temp)}℃</span>
+                      <span className="hidden sm:inline text-slate-300">{wmoLabel(liveWx.code) || ''}</span>
+                      <span className={(Number(liveWx.precip) > 0 ? '' : 'hidden sm:inline ') + 'font-mono text-sky-300'}>☔ {roundTemp(liveWx.precip || 0)}mm</span>
+                    </>
+                  ) : (
+                    <span className="text-slate-400">{liveWx && liveWx.status === 'fail' ? '⚠ 날씨' : '…'}</span>
+                  )}
+                  <button type="button" onClick={fetchLiveWx} title={liveWx && liveWx.time ? liveWx.time + ' 기준' : '날씨 새로고침'} className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px]">🔄</button>
+                </div>
               </div>
 
               <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 w-full sm:w-auto overflow-x-auto sm:overflow-visible no-scrollbar [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                <a
-                  href={/\/1(\.html)?$/.test(window.location.pathname) ? './' : TEST_PAGE_URL}
-                  className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-violet-600/30 hover:bg-violet-600/50 border border-violet-400/40 text-violet-200 text-xs font-bold"
-                >
-                  {/\/1(\.html)?$/.test(window.location.pathname) ? '← 정식 버전' : '🧪 테스트'}
-                </a>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -2768,27 +2757,20 @@
 
                 <button
                   type="button"
-                  onClick={() => setShowBaseModal(true)}
-                  className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] sm:text-xs font-bold"
-                >
-                  ⚙️ <span className="hidden sm:inline">기초지침</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setShowBackupModal(true)}
                   className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] sm:text-xs font-bold"
                 >
                   🗄️ <span className="hidden sm:inline">백업·복원</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleExportExcel}
-                  className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                <a
+                  href={GOOGLE_SHEET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold shadow inline-block"
                 >
-                  📊 엑셀
-                </button>
+                  📗 구글시트
+                </a>
               </div>
             </div>
 
@@ -3616,43 +3598,6 @@
               const outBase = formTemp.out[tempSlot];
               return (
                 <div className="space-y-4">
-                  {/* 현재 날씨 (상단 고정) */}
-                  <div style={{ top: headerH }} className="sticky z-20 rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 to-amber-50 p-3 sm:p-4 shadow-md">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-extrabold text-sky-900">📍 {OUTDOOR_COORD.name} 현재 날씨</div>
-                      <button
-                        type="button"
-                        onClick={() => { fetchLiveWx(); fetchOutdoor(tempYmd, true); }}
-                        className="text-[11px] font-extrabold text-sky-800 px-2 py-1 rounded-lg bg-white border border-sky-300 active:scale-95"
-                      >
-                        🔄 새로고침
-                      </button>
-                    </div>
-                    {liveWx && liveWx.ok ? (
-                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                        <span className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                          {wmoIcon(liveWx.code) || '🌡️'} {wmoLabel(liveWx.code) || '-'}
-                        </span>
-                        <span className="text-2xl sm:text-3xl font-mono font-extrabold text-sky-800">{roundTemp(liveWx.temp)}℃</span>
-                        <span className="text-base font-mono font-extrabold text-amber-800">강우 {roundTemp(liveWx.precip || 0)}mm</span>
-                        <span className="text-[11px] text-slate-500">{liveWx.time} 기준 · 강우는 직전 1시간</span>
-                      </div>
-                    ) : (
-                      <div className="mt-1.5 text-sm font-bold text-slate-500">
-                        {liveWx && liveWx.status === 'fail' ? '⚠ 날씨를 불러오지 못했습니다. 🔄 새로고침을 눌러 주세요.' : '🔄 불러오는 중…'}
-                      </div>
-                    )}
-                    <div className="mt-2 pt-2 border-t border-sky-200/70 text-xs sm:text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-extrabold text-slate-800">📝 {slotHour}시 기록</span>
-                      <span className="font-mono font-bold text-sky-800">{isValidNum(formTemp.out[tempSlot]) ? `${formTemp.out[tempSlot]}℃` : '-'}</span>
-                      <span className="font-bold text-amber-800">{formTemp.wx[tempSlot] ? `${wxIcon(formTemp.wx[tempSlot])} ${formTemp.wx[tempSlot]}` : '-'}</span>
-                      <span className="font-mono font-bold text-amber-800">{isValidNum(formTemp.rain[tempSlot]) ? `강우 ${formTemp.rain[tempSlot]}mm` : '강우 없음'}</span>
-                      <span className="text-[11px] text-slate-500">
-                        {outStatus === 'loading' ? '🔄 기록값 불러오는 중…' : outStatus === 'ok' ? '✅ 자동 기록됨 (저장 시 함께 저장)' : outStatus === 'fail' ? '⚠ 기록값 불러오기 실패' : outStatus === 'future' ? '아직 오지 않은 날짜' : ''}
-                      </span>
-                    </div>
-                  </div>
-
                   {/* 일자 */}
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4">
                     <div className="flex items-center justify-between mb-2.5">
