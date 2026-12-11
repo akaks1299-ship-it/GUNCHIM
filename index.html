@@ -40,7 +40,15 @@
 
   <!-- 배포 시 내장 설정 주입 슬롯 -->
   <script id="">
-    window.__BAKED_CLOUD_CONFIG__ = window.__BAKED_CLOUD_CONFIG__ || null;
+    // 기본 연동 설정 (공개되어도 안전한 값만: DB 주소, 동기화 코드, Firebase 웹 API 키)
+    // 보호는 Firebase 보안 규칙(로그인한 허용 이메일만 접근)이 담당합니다.
+    // ※ 웹 API 키 자리에 Firebase 콘솔의 'AIza...' 값을 붙여넣으세요. (비밀번호·서비스계정 키는 절대 넣지 마세요)
+    window.__BAKED_CLOUD_CONFIG__ = window.__BAKED_CLOUD_CONFIG__ || {
+      mode: 'rtdb',
+      rtdbUrl: 'https://gumnamgunchim-default-rtdb.firebaseio.com',
+      defaultSyncCode: 'gumchim-2026',
+      apiKey: 'AIzaSyA0zSDyHCIxv-LxNsSQSrP05Nd6p_E65r8',
+    };
   </script>
 
   <!-- 메인 애플리케이션 소스 -->
@@ -4327,7 +4335,7 @@
       const [testMsg, setTestMsg] = useState('');
 
       const [authApiKey, setAuthApiKey] = useState(
-        gumchimAuth.apiKey() || (window.__BAKED_CLOUD_CONFIG__ && window.__BAKED_CLOUD_CONFIG__.apiKey) || ''
+        gumchimAuth.apiKey() || ((window.__BAKED_CLOUD_CONFIG__ && /^AIza[0-9A-Za-z_-]{35}$/.test(window.__BAKED_CLOUD_CONFIG__.apiKey || '')) ? window.__BAKED_CLOUD_CONFIG__.apiKey : '')
       );
       const [authEmail, setAuthEmail] = useState(gumchimAuth.email() || '');
       const [authPw, setAuthPw] = useState('');
