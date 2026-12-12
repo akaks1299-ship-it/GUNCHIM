@@ -730,7 +730,7 @@
     //      설정(몇 초마다 / 몇 번까지)과 맞춘 값은 이 기기 브라우저에만 저장됩니다.
     // =========================================================================
     const METER_CLOCK_KEY = 'gumchim_meter_clock_v2';
-    const METER_DEFAULTS = { ind: { count: 18, sec: 5 }, gen: { count: 24, sec: 5 } };
+    const METER_DEFAULTS = { ind: { count: 18, sec: 5 }, gen: { count: 24, sec: 5 }, ev: { count: 24, sec: 5, needsSetup: true } };
     // base: Firebase 주소(연동 설정이 있을 때) / status: local · pending · shared · denied · error
     const meterMem = { loaded: false, sync: {}, cfg: {}, base: '', status: 'local', pulling: false, lastPull: 0, dirtyAt: 0 };
 
@@ -757,7 +757,7 @@
       const c = meterMem.cfg[id] || {};
       const count = Number.isInteger(c.count) && c.count >= 2 && c.count <= 99 ? c.count : d.count;
       const sec = Number.isFinite(c.sec) && c.sec >= 0.5 && c.sec <= 120 ? c.sec : d.sec;
-      return { count, sec };
+      return { count, sec, configured: !d.needsSetup || Boolean(meterMem.cfg[id]) };
     }
     function getMeterSync(id) {
       meterLoad();
@@ -802,7 +802,7 @@
         // 가져오는 사이 연결이 바뀌었거나 이 기기에서 새로 맞췄다면 이번 결과는 버림
         if (base !== meterMem.base || meterMem.dirtyAt >= startedAt) return;
         meterLoad();
-        ['ind', 'gen'].forEach((id) => {
+        ['ind', 'gen', 'ev'].forEach((id) => {
           const r = doc && doc[id];
           if (r && Number.isInteger(r.count) && Number.isFinite(r.sec)) {
             meterMem.cfg[id] = { count: r.count, sec: r.sec };
@@ -869,7 +869,7 @@
       const sync = getMeterSync(id);
       const stepMs = cfg.sec * 1000;
       let cur = null;
-      if (sync && sync.num >= 1 && sync.num <= cfg.count) {
+      if (cfg.configured && sync && sync.num >= 1 && sync.num <= cfg.count) {
         const elapsed = Math.max(0, Date.now() - sync.t);
         const steps = Math.floor(elapsed / stepMs);
         cur = { num: ((sync.num - 1 + steps) % cfg.count) + 1, inStepMs: elapsed - steps * stepMs };
@@ -880,6 +880,7 @@
     // 입력 칸 제목 옆에 붙는 남은 시간 표시
     function MeterChip({ id, target }) {
       const { cfg, cur, stepMs } = useMeterClock(id);
+      if (!cfg.configured) return <span className="text-[11px] font-bold text-rose-500">설정 필요</span>;
       if (!cur) return <span className="text-[11px] font-bold text-slate-400">맞추기 전</span>;
       const t = Number(target);
       if (!(t >= 1 && t <= cfg.count)) return <span className="text-[11px] font-bold text-slate-400">범위 밖</span>;
@@ -899,9 +900,9 @@
     function MeterSyncBar({ id, defaultNum }) {
       const { cfg, sync, cur, status } = useMeterClock(id);
       const [pick, setPick] = useState(String(defaultNum));
-      const [showCfg, setShowCfg] = useState(false);
-      const [secIn, setSecIn] = useState('');
-      const [countIn, setCountIn] = useState('');
+      const [showCfg, setShowCfg] = useState(() => !getMeterCfg(id).configured);
+      const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
+      const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
       const [cfgErr, setCfgErr] = useState('');
       useEffect(() => {
         setPick(String(defaultNum));
@@ -956,7 +957,7 @@
             <button
               type="button"
               onClick={doSync}
-              disabled={!pickOk}
+              disabled={!pickOk || !cfg.configured}
               className="flex-1 min-w-[9rem] px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold active:scale-95 disabled:opacity-40"
             >
               {pickOk ? pickNum : '?'}번이 뜬 지금 맞추기
@@ -971,7 +972,7 @@
             </button>
           </div>
           <div className="mt-1 text-[11px] font-bold text-slate-400">
-            {cfg.count}번까지 · {cfg.sec}초마다{sync ? ` · 맞춘 지 ${agoMin}분 전` : ''}
+            {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${sync ? ` · 맞춘 지 ${agoMin}분 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지 도는지 먼저 설정하고 [적용]을 눌러주세요.'}
             {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
           </div>
           {showCfg && (
@@ -6474,6 +6475,7 @@
 
             {/* 전기차 충전기 */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 overflow-x-auto">
+              <MeterSyncBar id="ev" defaultNum={4} />
               <SectionHeader
                 title="전기차 충전기 [4 주간 · 5 저녁 · 6 심야]"
                 dirty={dirtyView.ev}
@@ -6500,6 +6502,7 @@
                         <span className="inline-flex items-center gap-1.5">
                           <span className="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-xs font-mono">{badge}</span>
                           <span>{label}</span>
+                          <MeterChip id="ev" target={badge} />
                         </span>
                       </td>
                       <td className="border border-slate-200 px-2 py-1.5 text-right">
