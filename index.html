@@ -964,6 +964,196 @@
       );
     }
 
+    const fmtHMS = (ms) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hourCycle: 'h23' });
+    // steps: [{id,label,nums:[13,14,15],cfg:{count,sec},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
+    function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
+      const info = steps.map((st) => {
+        const stepMs = st.cfg.sec * 1000;
+        const off = ((st.nums[0] - st.sync.num + st.cfg.count) % st.cfg.count) * stepMs;
+        return { ...st, stepMs, cycle: stepMs * st.cfg.count, first: st.sync.t + off, dur: st.nums.length * stepMs };
+      });
+      const nextStart = (k, t) => {
+        const f = info[k].first;
+        return t <= f ? f : f + Math.ceil((t - f) / info[k].cycle) * info[k].cycle;
+      };
+      const from = Math.max(nowMs + 5000, baseMs - 3 * 60000);
+      const to = Math.max(from + info[0].cycle, baseMs + 6 * 60000);
+      const cands = [];
+      for (let s0 = nextStart(0, from); s0 <= to && cands.length < 60; s0 += info[0].cycle) {
+        const legs = [];
+        let t = s0;
+        let good = true;
+        let extra = 0;
+        for (let k = 0; k < info.length; k++) {
+          const s = k === 0 ? s0 : nextStart(k, t + minS * 1000);
+          const gap = k === 0 ? 0 : Math.round((s - t) / 1000);
+          if (k > 0 && gap > maxS) { good = false; extra += gap - maxS; }
+          const e = s + info[k].dur;
+          legs.push({ id: info[k].id, label: info[k].label, nums: info[k].nums, start: s, end: e, gap });
+          t = e;
+        }
+        const dist = Math.abs(s0 - baseMs) / 1000;
+        cands.push({ s0, legs, good, extra, score: (good ? 0 : 1e6 + extra * 1000) + dist });
+      }
+      cands.sort((a, b) => a.score - b.score);
+      const goods = cands.filter((c) => c.good);
+      return (goods.length ? goods : cands).slice(0, 3).sort((a, b) => a.s0 - b.s0);
+    }
+
+    // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
+    const PLAN_KEY = 'gumchim_meter_plan_v1';
+    function loadPlanPref() {
+      const d = { target: '17:00', min: 3, max: 10, flip: false, open: true };
+      try {
+        const o = JSON.parse(localStorage.getItem(PLAN_KEY) || '{}');
+        if (/^\d{2}:\d{2}$/.test(o.target || '')) d.target = o.target;
+        if (Number.isFinite(o.min) && o.min >= 0 && o.min <= 60) d.min = o.min;
+        if (Number.isFinite(o.max) && o.max >= d.min && o.max <= 60) d.max = o.max;
+        if (typeof o.flip === 'boolean') d.flip = o.flip;
+        if (typeof o.open === 'boolean') d.open = o.open;
+      } catch (e) {}
+      return d;
+    }
+    function MeterTimingPlanner({ ind, gen }) {
+      const [, setTick] = useState(0);
+      const [pref, setPref] = useState(loadPlanPref);
+      useEffect(() => {
+        const bump = () => setTick((n) => n + 1);
+        window.addEventListener('meterclock-change', bump);
+        const timer = setInterval(bump, 500);
+        return () => {
+          window.removeEventListener('meterclock-change', bump);
+          clearInterval(timer);
+        };
+      }, []);
+      // 저장 폼 안에 있어서 Enter로 검침 저장이 눌리지 않게 막음
+      const noEnter = (e) => {
+        if (e.key === 'Enter') e.preventDefault();
+      };
+      const savePref = (patch) => {
+        setPref((prev) => {
+          const next = { ...prev, ...patch };
+          try { localStorage.setItem(PLAN_KEY, JSON.stringify(next)); } catch (e) {}
+          return next;
+        });
+      };
+      const now = Date.now();
+      const base = [
+        { id: 'ind', label: '산업용', nums: ind },
+        { id: 'gen', label: '일반용', nums: gen },
+      ];
+      const ordered = (pref.flip ? [base[1], base[0]] : base).map((b) => ({ ...b, cfg: getMeterCfg(b.id), sync: getMeterSync(b.id) }));
+      const notReady = ordered.filter((st) => !st.cfg.configured || !st.sync);
+      const ymd = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
+      const targetMs = Date.parse(`${ymd}T${pref.target}:00+09:00`);
+      const useTarget = Number.isFinite(targetMs) && now < targetMs + 5 * 60000;
+      const baseMs = useTarget ? targetMs : now;
+      let plans = [];
+      let nowPlan = null;
+      if (notReady.length === 0) {
+        plans = planMeterChains(ordered, baseMs, now, pref.min, pref.max);
+        if (useTarget && targetMs - now > 60000) nowPlan = planMeterChains(ordered, now, now, pref.min, pref.max)[0] || null;
+      }
+      const remain = Math.max(0, Math.floor((targetMs - now) / 1000));
+      const numsTxt = (n) => n.join('→');
+      return (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="text-xs font-extrabold text-slate-500">지금</div>
+            <div className="font-mono text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{fmtHMS(now)}</div>
+            {Number.isFinite(targetMs) && targetMs > now && (
+              <div className="text-xs font-bold text-slate-500">
+                {pref.target} 까지 <span className="font-mono text-slate-800">{Math.floor(remain / 60)}분 {remain % 60}초</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => savePref({ open: !pref.open })}
+              className="ml-auto px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-300 text-xs font-extrabold text-slate-700 active:scale-95"
+            >
+              ⏱ 검침 최적 시간 {pref.open ? '▲' : '▼'}
+            </button>
+          </div>
+          {pref.open && (
+            <div className="mt-3 pt-3 border-t border-slate-200 space-y-2.5">
+              <div className="flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
+                <span>검침 시각</span>
+                <input
+                  type="time"
+                  value={pref.target}
+                  onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) savePref({ target: e.target.value }); }}
+                  onKeyDown={noEnter}
+                  className="px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold"
+                />
+                <span className="text-slate-400">· 계량기 사이 이동</span>
+                <input
+                  type="number" min="0" max="60" value={pref.min}
+                  onChange={(e) => { const v = Number(e.target.value); if (e.target.value !== '' && v >= 0 && v <= pref.max) savePref({ min: v }); }}
+                  onKeyDown={noEnter}
+                  className="w-12 px-1.5 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+                />
+                <span>~</span>
+                <input
+                  type="number" min="0" max="60" value={pref.max}
+                  onChange={(e) => { const v = Number(e.target.value); if (e.target.value !== '' && v >= pref.min && v <= 60) savePref({ max: v }); }}
+                  onKeyDown={noEnter}
+                  className="w-12 px-1.5 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+                />
+                <span>초</span>
+                <button
+                  type="button"
+                  onClick={() => savePref({ flip: !pref.flip })}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-extrabold active:scale-95"
+                >
+                  순서 {ordered.map((o) => o.label).join(' → ')} ⇄
+                </button>
+              </div>
+              {notReady.length > 0 ? (
+                <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-extrabold px-3 py-2">
+                  {notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (카드 위 ⚙️ → 맞추기).
+                </div>
+              ) : plans.length === 0 ? (
+                <div className="text-xs font-bold text-slate-400">이 시간대에는 추천할 시작 시각이 없어요.</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    {useTarget ? `${pref.target} 전후 추천 시작 시각` : '지금 기준 추천 시작 시각'} (시작 = 첫 계량기에서 첫 번호가 뜨는 순간)
+                  </div>
+                  {plans.map((c) => (
+                    <div key={c.s0} className={`rounded-xl border px-3 py-2 ${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">{fmtHMS(c.s0)}</span>
+                        <span className="text-xs font-bold text-slate-500">시작 ({Math.round((c.s0 - now) / 1000) >= 0 ? `${Math.round((c.s0 - now) / 1000)}초 후` : '지남'})</span>
+                        <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                          {c.good ? `이동 ${pref.min}~${pref.max}초에 이어짐` : `이동 후 ${c.extra}초 더 대기`}
+                        </span>
+                      </div>
+                      <div className="mt-1 space-y-0.5 text-[11px] font-mono font-bold text-slate-700 tabular-nums">
+                        {c.legs.map((l, i) => (
+                          <div key={l.id}>
+                            {i > 0 && <div className="text-slate-400 font-sans">🚶 이동 {l.gap}초 뒤 시작</div>}
+                            <span className="font-sans">{l.label}</span> {numsTxt(l.nums)}번 · {fmtHMS(l.start)} ~ {fmtHMS(l.end)}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  {nowPlan && (
+                    <div className="text-xs font-bold text-blue-700">
+                      ⚡ 지금 바로 시작하려면: <span className="font-mono">{fmtHMS(nowPlan.s0)}</span> ({Math.max(0, Math.round((nowPlan.s0 - now) / 1000))}초 후)
+                    </div>
+                  )}
+                  <div className="text-[11px] font-medium text-slate-400">
+                    번호 시계를 맞춘 지 오래되면 오차가 쌓여요. 검침 직전에 한 번 더 맞추면 정확해요. 끝 시각 = 마지막 번호 표시가 끝나는 때.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     // 카드 제목 위: 지금 번호 + 맞추기 버튼 + 설정
     function MeterSyncBar({ id, defaultNum }) {
       const { cfg, sync, cur, status } = useMeterClock(id);
@@ -3669,6 +3859,7 @@
                 {/* 현장 검침 입력 폼 */}
                 {!isResultLocked && (
                   <form noValidate onSubmit={handleSaveDailyReading} className="space-y-4">
+                    <MeterTimingPlanner ind={indNo.map(Number)} gen={genNo.map(Number)} />
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                       {/* 1) 산업용 전기 */}
                       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
