@@ -1056,14 +1056,18 @@
               {cfgErr && <span className="text-rose-600">{cfgErr}</span>}
               <div className="w-full text-[11px] font-medium text-slate-400">설정을 바꾸면 다시 맞춰야 해요.</div>
               <div className="w-full flex items-center gap-2 flex-wrap pt-2 mt-1 border-t border-slate-200">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={autoCfg.on}
-                    onChange={(e) => setMeterAuto({ on: e.target.checked })}
-                  />
-                  <span>입력할 때 자동 보정</span>
-                </label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoCfg.on}
+                  onClick={() => setMeterAuto({ on: !autoCfg.on })}
+                  className="flex items-center gap-2 active:scale-95"
+                >
+                  <span className={`relative inline-block w-10 h-6 rounded-full transition-colors ${autoCfg.on ? 'bg-blue-600' : 'bg-slate-300'}`}>
+                    <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${autoCfg.on ? 'left-[1.15rem]' : 'left-0.5'}`} />
+                  </span>
+                  <span>입력할 때 자동 보정 {autoCfg.on ? '켜짐' : '꺼짐'}</span>
+                </button>
                 <span className="text-slate-400">· 입력 지연</span>
                 <input
                   type="number"
