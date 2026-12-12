@@ -731,8 +731,12 @@
     // =========================================================================
     const METER_CLOCK_KEY = 'gumchim_meter_clock_v2';
     const METER_DEFAULTS = { ind: { count: 18, sec: 5 }, gen: { count: 24, sec: 5 } };
-    const meterMem = { loaded: false, sync: {}, cfg: {} };
+    // base: Firebase 주소(연동 설정이 있을 때) / status: local · pending · shared · denied · error
+    const meterMem = { loaded: false, sync: {}, cfg: {}, base: '', status: 'local', pulling: false, lastPull: 0, dirtyAt: 0 };
 
+    function meterEmit() {
+      window.dispatchEvent(new Event('meterclock-change'));
+    }
     function meterLoad() {
       if (meterMem.loaded) return;
       meterMem.loaded = true;
@@ -742,11 +746,10 @@
         meterMem.cfg = o.cfg || {};
       } catch (e) {}
     }
-    function meterPersist() {
+    function meterSaveLocal() {
       try {
         localStorage.setItem(METER_CLOCK_KEY, JSON.stringify({ sync: meterMem.sync, cfg: meterMem.cfg }));
       } catch (e) {}
-      window.dispatchEvent(new Event('meterclock-change'));
     }
     function getMeterCfg(id) {
       meterLoad();
@@ -761,10 +764,82 @@
       const v = meterMem.sync[id];
       return v && Number.isFinite(v.num) && Number.isFinite(v.t) ? v : null;
     }
+
+    // 서버(작업공간 안 meterClock 항목)에 이 번호 시계의 설정과 맞춘 값을 올림
+    async function meterPush(id) {
+      meterLoad();
+      if (!meterMem.base) return;
+      const cfg = getMeterCfg(id);
+      const sync = getMeterSync(id);
+      const body = { count: cfg.count, sec: cfg.sec };
+      if (sync) { body.num = sync.num; body.t = sync.t; }
+      try {
+        const res = await rtdbFetch(`${meterMem.base}/${id}.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        meterMem.status = 'shared';
+      } catch (e) {
+        meterMem.status = /401|403/.test(String((e && e.message) || '')) ? 'denied' : 'error';
+      }
+      meterEmit();
+    }
+
+    // 서버 값을 가져와 이 기기에 반영 (다른 기기에서 맞춘 것도 여기로 들어옴)
+    async function meterPull(force) {
+      if (!meterMem.base || meterMem.pulling) return;
+      const startedAt = Date.now();
+      if (!force && startedAt - meterMem.lastPull < 4000) return;
+      meterMem.pulling = true;
+      meterMem.lastPull = startedAt;
+      const base = meterMem.base;
+      try {
+        const res = await rtdbFetch(base + '.json');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const doc = await res.json();
+        // 가져오는 사이 연결이 바뀌었거나 이 기기에서 새로 맞췄다면 이번 결과는 버림
+        if (base !== meterMem.base || meterMem.dirtyAt >= startedAt) return;
+        meterLoad();
+        ['ind', 'gen'].forEach((id) => {
+          const r = doc && doc[id];
+          if (r && Number.isInteger(r.count) && Number.isFinite(r.sec)) {
+            meterMem.cfg[id] = { count: r.count, sec: r.sec };
+            if (Number.isFinite(r.num) && Number.isFinite(r.t) && r.num >= 1 && r.num <= r.count) {
+              meterMem.sync[id] = { num: r.num, t: r.t };
+            } else {
+              delete meterMem.sync[id];
+            }
+          } else if (meterMem.cfg[id] || meterMem.sync[id]) {
+            meterPush(id); // 서버에 아직 없으면 이 기기 값을 올려줌
+          }
+        });
+        meterMem.status = 'shared';
+        meterSaveLocal();
+      } catch (e) {
+        meterMem.status = /401|403/.test(String((e && e.message) || '')) ? 'denied' : 'error';
+      } finally {
+        meterMem.pulling = false;
+        meterEmit();
+      }
+    }
+
+    function meterSetBase(base) {
+      if (meterMem.base === base) return;
+      meterMem.base = base;
+      meterMem.status = base ? 'pending' : 'local';
+      meterEmit();
+      if (base) meterPull(true);
+    }
+
     function setMeterSync(id, v) {
       meterLoad();
       meterMem.sync[id] = v;
-      meterPersist();
+      meterMem.dirtyAt = Date.now();
+      meterSaveLocal();
+      meterEmit();
+      meterPush(id);
     }
     function setMeterCfg(id, cfg) {
       meterLoad();
@@ -772,7 +847,10 @@
       meterMem.cfg[id] = cfg;
       // 간격이나 개수가 바뀌면 기존에 맞춘 값은 쓸 수 없으니 지움
       if (prev.count !== cfg.count || prev.sec !== cfg.sec) delete meterMem.sync[id];
-      meterPersist();
+      meterMem.dirtyAt = Date.now();
+      meterSaveLocal();
+      meterEmit();
+      meterPush(id);
     }
 
     // 맞춘 순간 기준으로 지금 떠 있을 번호 계산 (250ms마다 이 컴포넌트만 다시 그림)
@@ -796,7 +874,7 @@
         const steps = Math.floor(elapsed / stepMs);
         cur = { num: ((sync.num - 1 + steps) % cfg.count) + 1, inStepMs: elapsed - steps * stepMs };
       }
-      return { cfg, sync, cur, stepMs };
+      return { cfg, sync, cur, stepMs, status: meterMem.status };
     }
 
     // 입력 칸 제목 옆에 붙는 남은 시간 표시
@@ -819,7 +897,7 @@
 
     // 카드 제목 위: 지금 번호 + 맞추기 버튼 + 설정
     function MeterSyncBar({ id, defaultNum }) {
-      const { cfg, sync, cur } = useMeterClock(id);
+      const { cfg, sync, cur, status } = useMeterClock(id);
       const [pick, setPick] = useState(String(defaultNum));
       const [showCfg, setShowCfg] = useState(false);
       const [secIn, setSecIn] = useState('');
@@ -828,6 +906,11 @@
       useEffect(() => {
         setPick(String(defaultNum));
       }, [defaultNum]);
+      useEffect(() => {
+        meterPull(true);
+        const timer = setInterval(() => meterPull(false), 15000);
+        return () => clearInterval(timer);
+      }, []);
 
       const pickNum = Number(pick);
       const pickOk = Number.isInteger(pickNum) && pickNum >= 1 && pickNum <= cfg.count;
@@ -889,6 +972,7 @@
           </div>
           <div className="mt-1 text-[11px] font-bold text-slate-400">
             {cfg.count}번까지 · {cfg.sec}초마다{sync ? ` · 맞춘 지 ${agoMin}분 전` : ''}
+            {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
           </div>
           {showCfg && (
             <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
@@ -1911,6 +1995,15 @@
         }, 60000);
         return () => clearInterval(timer);
       }, [cloudCfg, syncCode, fetchCloudWorkspace]);
+
+      // 번호 시계 공유 저장 위치 (검침 데이터와 같은 작업공간 안의 별도 항목)
+      useEffect(() => {
+        meterSetBase(
+          cloudCfg.mode === 'rtdb' && cloudCfg.rtdbUrl
+            ? `${cloudCfg.rtdbUrl}/gumchim_workspaces/${encodeURIComponent(syncCode)}/meterClock`
+            : ''
+        );
+      }, [cloudCfg, syncCode]);
 
       // Firebase RTDB 원자적 PATCH 병합 저장 + localStorage 동시 백업
       const saveCloudPatchInner = useCallback(
