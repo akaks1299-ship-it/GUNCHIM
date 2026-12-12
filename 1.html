@@ -920,7 +920,7 @@
         if (e.key === 'Enter') e.preventDefault();
       };
       const doSync = () => {
-        if (pickOk) setMeterSync(id, { num: pickNum, t: Date.now() });
+        if (pickOk) { setMeterSync(id, { num: pickNum, t: Date.now() }); setShowCfg(false); }
       };
       const toggleCfg = () => {
         setSecIn(String(cfg.sec));
@@ -940,33 +940,15 @@
 
       return (
         <div className="mb-3 rounded-xl bg-slate-50 border border-slate-200 p-2">
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
             <div className="text-xs font-extrabold text-slate-600 shrink-0">
               지금 <span className="font-mono text-xl text-blue-700">{cur ? cur.num : '-'}</span>번
             </div>
-            <input
-              type="number"
-              inputMode="numeric"
-              min="1"
-              max={cfg.count}
-              value={pick}
-              onChange={(e) => setPick(e.target.value)}
-              onKeyDown={noEnter}
-              className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
-            />
-            <button
-              type="button"
-              onClick={doSync}
-              disabled={!pickOk || !cfg.configured}
-              className="flex-1 min-w-[9rem] px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold active:scale-95 disabled:opacity-40"
-            >
-              {pickOk ? pickNum : '?'}번이 뜬 지금 맞추기
-            </button>
             <button
               type="button"
               onClick={toggleCfg}
-              title="번호 시계 설정"
-              className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600 active:scale-95"
+              title="번호 맞추기 · 시계 설정"
+              className="ml-auto px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600 active:scale-95"
             >
               ⚙️
             </button>
@@ -977,6 +959,26 @@
           </div>
           {showCfg && (
             <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
+              <div className="w-full flex items-center gap-2 flex-wrap pb-2 mb-1 border-b border-slate-200">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  max={cfg.count}
+                  value={pick}
+                  onChange={(e) => setPick(e.target.value)}
+                  onKeyDown={noEnter}
+                  className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+                />
+                <button
+                  type="button"
+                  onClick={doSync}
+                  disabled={!pickOk || !cfg.configured}
+                  className="flex-1 min-w-[9rem] px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold active:scale-95 disabled:opacity-40"
+                >
+                  {pickOk ? pickNum : '?'}번이 뜬 지금 맞추기
+                </button>
+              </div>
               <input
                 type="number"
                 step="any"
@@ -6401,7 +6403,7 @@
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-amber-950">
-                🏢 {yearNum}년 {monthNum}월 월말 전용 검침 마감표 (익월 1일 아침 1회 검침)
+                🏢 {yearNum}년 {monthNum}월 월말 전용 검침 마감표
               </h2>
               <p className="text-xs text-amber-800 mt-0.5">
                 구역별로 [저장] 버튼이 있습니다. 당월말 지침은 익월 기초지침으로 자동 이월됩니다.
@@ -6418,61 +6420,6 @@
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* 임차기관 */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 overflow-x-auto">
-              <SectionHeader
-                title="임차기관 [206호 · 토스 · 수출입은행]"
-                dirty={dirtyView.tenant}
-                onSave={() => saveSections(['tenant'])}
-                tone="bg-slate-800 hover:bg-slate-900"
-              />
-              <table className="w-full border-collapse text-xs sm:text-sm">
-                <thead>
-                  <tr className="bg-slate-900 text-white">
-                    <th className="border border-slate-700 px-3 py-2 text-left whitespace-nowrap">임차기관</th>
-                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">전월말 기초</th>
-                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">당월말 지침</th>
-                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">월간 사용량</th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono">
-                  {TENANT_NAMES.map((name) => (
-                    <tr key={name}>
-                      <td className="border border-slate-200 px-3 py-2 font-sans font-extrabold bg-slate-50 whitespace-nowrap">{name}</td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-right">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={tenantsBase[name]}
-                          onChange={(e) => {
-                            setDirty('tenant', true);
-                            setTenantsBase({ ...tenantsBase, [name]: cleanNumericInput(e.target.value) });
-                          }}
-                          className="w-24 sm:w-28 px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-right font-bold"
-                        />
-                      </td>
-                      <td className="border border-slate-200 px-2 py-1.5 text-right">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={tenantsCurr[name]}
-                          onChange={(e) => {
-                            setDirty('tenant', true);
-                            setTenantsCurr({ ...tenantsCurr, [name]: cleanNumericInput(e.target.value) });
-                          }}
-                          placeholder="당월말 입력"
-                          className="w-28 sm:w-32 px-2 py-1.5 rounded border border-amber-300 text-right font-extrabold"
-                        />
-                      </td>
-                      <td className="border border-slate-200 px-3 py-2 text-right font-extrabold text-amber-800 whitespace-nowrap">
-                        {fmtIntComma(calcSimpleDiff(tenantsCurr[name], tenantsBase[name]))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
             {/* 전기차 충전기 */}
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 overflow-x-auto">
               <MeterSyncBar id="ev" defaultNum={4} />
@@ -6578,6 +6525,61 @@
               tone="bg-rose-600 hover:bg-rose-700"
               ring="border-rose-300"
             />
+
+            {/* 임차기관 */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 overflow-x-auto">
+              <SectionHeader
+                title="임차기관 [206호 · 토스 · 수출입은행]"
+                dirty={dirtyView.tenant}
+                onSave={() => saveSections(['tenant'])}
+                tone="bg-slate-800 hover:bg-slate-900"
+              />
+              <table className="w-full border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-900 text-white">
+                    <th className="border border-slate-700 px-3 py-2 text-left whitespace-nowrap">임차기관</th>
+                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">전월말 기초</th>
+                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">당월말 지침</th>
+                    <th className="border border-slate-700 px-3 py-2 text-right whitespace-nowrap">월간 사용량</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono">
+                  {TENANT_NAMES.map((name) => (
+                    <tr key={name}>
+                      <td className="border border-slate-200 px-3 py-2 font-sans font-extrabold bg-slate-50 whitespace-nowrap">{name}</td>
+                      <td className="border border-slate-200 px-2 py-1.5 text-right">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={tenantsBase[name]}
+                          onChange={(e) => {
+                            setDirty('tenant', true);
+                            setTenantsBase({ ...tenantsBase, [name]: cleanNumericInput(e.target.value) });
+                          }}
+                          className="w-24 sm:w-28 px-2 py-1.5 rounded border border-slate-200 bg-slate-50 text-right font-bold"
+                        />
+                      </td>
+                      <td className="border border-slate-200 px-2 py-1.5 text-right">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={tenantsCurr[name]}
+                          onChange={(e) => {
+                            setDirty('tenant', true);
+                            setTenantsCurr({ ...tenantsCurr, [name]: cleanNumericInput(e.target.value) });
+                          }}
+                          placeholder="당월말 입력"
+                          className="w-28 sm:w-32 px-2 py-1.5 rounded border border-amber-300 text-right font-extrabold"
+                        />
+                      </td>
+                      <td className="border border-slate-200 px-3 py-2 text-right font-extrabold text-amber-800 whitespace-nowrap">
+                        {fmtIntComma(calcSimpleDiff(tenantsCurr[name], tenantsBase[name]))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </form>
       );
