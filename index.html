@@ -815,6 +815,15 @@
             meterPush(id); // 서버에 아직 없으면 이 기기 값을 올려줌
           }
         });
+        const ra = doc && doc.auto;
+        if (ra && typeof ra.on === 'boolean' && Number.isFinite(ra.lat) && ra.lat >= 0 && ra.lat <= 5) {
+          meterAutoLoad();
+          meterAutoMem.on = ra.on;
+          meterAutoMem.lat = ra.lat;
+          meterAutoSaveLocal();
+        } else if (!ra) {
+          meterAutoPush(); // 서버에 아직 없으면 이 기기 설정을 올려줌
+        }
         meterMem.status = 'shared';
         meterSaveLocal();
       } catch (e) {
@@ -855,7 +864,7 @@
 
     // ---- 입력 시각 기준 자동 보정 -------------------------------------------
     // 빈 칸에 첫 글자를 치는 순간 = 그 번호가 떠 있는 순간(입력 지연만큼 앞당김)이므로 시계를 그 번호로 바로 맞춤.
-    // 시계가 이미 그 번호를 가리키고 있으면 그대로 둠. 설정은 이 기기에만 저장.
+    // 시계가 이미 그 번호를 가리키고 있으면 그대로 둠. 켜짐/꺼짐·입력 지연은 시계와 같은 서버 항목(auto)으로 모든 기기에 공유.
     const METER_AUTO_KEY = 'gumchim_meter_auto_v1';
     const meterAutoMem = { loaded: false, lat: 1.5, on: true, note: {} };
     function meterAutoLoad() {
@@ -875,8 +884,25 @@
       meterAutoLoad();
       if (patch.lat !== undefined && Number.isFinite(patch.lat) && patch.lat >= 0 && patch.lat <= 5) meterAutoMem.lat = patch.lat;
       if (patch.on !== undefined) meterAutoMem.on = Boolean(patch.on);
-      try { localStorage.setItem(METER_AUTO_KEY, JSON.stringify({ lat: meterAutoMem.lat, on: meterAutoMem.on })); } catch (e) {}
+      meterAutoSaveLocal();
+      meterMem.dirtyAt = Date.now();   // 가져오는 중인 서버 값이 방금 바꾼 설정을 덮지 않게
       meterEmit();
+      meterAutoPush();
+    }
+    function meterAutoSaveLocal() {
+      try { localStorage.setItem(METER_AUTO_KEY, JSON.stringify({ lat: meterAutoMem.lat, on: meterAutoMem.on })); } catch (e) {}
+    }
+    // 실패해도 시계 연결 상태 표시는 건드리지 않음(자동 보정 설정만 이 기기에 남음)
+    async function meterAutoPush() {
+      if (!meterMem.base) return;
+      meterAutoLoad();
+      try {
+        await rtdbFetch(`${meterMem.base}/auto.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ on: meterAutoMem.on, lat: meterAutoMem.lat }),
+        });
+      } catch (e) {}
     }
     function meterAutoAdjust(id, target) {
       meterAutoLoad();
@@ -949,6 +975,9 @@
       const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
       const autoCfg = getMeterAuto();
       const autoNote = meterAutoMem.note[id];
+      useEffect(() => {
+        if (Number(latIn) !== autoCfg.lat) setLatIn(String(autoCfg.lat));
+      }, [autoCfg.lat]);
       useEffect(() => {
         setPick(String(defaultNum));
       }, [defaultNum]);
@@ -1084,7 +1113,7 @@
                   className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
                 />
                 <span>초</span>
-                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 그 번호가 떠 있던 것으로 계산해요. (이 기기에만 저장)</div>
+                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 그 번호가 떠 있던 것으로 계산해요. (켜짐/꺼짐·지연값은 모든 기기 공유)</div>
               </div>
             </div>
           )}
