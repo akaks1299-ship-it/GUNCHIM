@@ -815,15 +815,7 @@
             meterPush(id); // 서버에 아직 없으면 이 기기 값을 올려줌
           }
         });
-        const ra = doc && doc.auto;
-        if (ra && typeof ra.on === 'boolean' && Number.isFinite(ra.lat) && ra.lat >= 0 && ra.lat <= 5) {
-          meterAutoLoad();
-          meterAutoMem.on = ra.on;
-          meterAutoMem.lat = ra.lat;
-          meterAutoSaveLocal();
-        } else if (!ra) {
-          meterAutoPush(); // 서버에 아직 없으면 이 기기 설정을 올려줌
-        }
+        meterAutoApplyServer(doc && doc.auto);
         meterDelayMerge(doc && doc.delaylog);
         meterMem.status = 'shared';
         meterSaveLocal();
@@ -863,55 +855,103 @@
       meterPush(id);
     }
 
-    // ---- 입력 시각 기준 자동 보정 -------------------------------------------
+    // ---- 입력 시각 기준 자동 보정 (계량기별) --------------------------------
     // 빈 칸에 첫 글자를 치는 순간 = 그 번호가 떠 있는 순간(입력 지연만큼 앞당김)이므로 시계를 그 번호로 바로 맞춤.
-    // 시계가 이미 그 번호를 가리키고 있으면 그대로 둠. 켜짐/꺼짐·입력 지연은 시계와 같은 서버 항목(auto)으로 모든 기기에 공유.
-    const METER_AUTO_KEY = 'gumchim_meter_auto_v1';
-    const meterAutoMem = { loaded: false, lat: 1.5, on: true, note: {} };
+    // 시계가 이미 그 번호를 가리키고 있으면 그대로 둠. 켜짐/꺼짐·입력 지연은 산업용·일반용·전기차가 각각 따로,
+    // 서버 meterClock/auto/<계량기> 로 모든 기기에 공유. 바꾸는 즉시 적용(서버 반영 중이거나 방금 바꾼 값은 서버 값으로 되돌리지 않음).
+    const METER_AUTO_KEY = 'gumchim_meter_auto_v2';
+    const METER_AUTO_KEY_V1 = 'gumchim_meter_auto_v1';   // 이전 공통 설정 → 각 계량기의 시작값으로만 사용
+    const METER_IDS = ['ind', 'gen', 'ev'];
+    const meterAutoMem = { loaded: false, byId: {}, explicit: {}, note: {}, changedAt: {}, pushing: 0 };
+    const autoValid = (o) => o && typeof o.on === 'boolean' && Number.isFinite(o.lat) && o.lat >= 0 && o.lat <= 5;
     function meterAutoLoad() {
       if (meterAutoMem.loaded) return;
       meterAutoMem.loaded = true;
-      try {
-        const o = JSON.parse(localStorage.getItem(METER_AUTO_KEY) || '{}');
-        if (Number.isFinite(o.lat) && o.lat >= 0 && o.lat <= 5) meterAutoMem.lat = o.lat;
-        if (typeof o.on === 'boolean') meterAutoMem.on = o.on;
-      } catch (e) {}
+      let v1 = null;
+      let v2 = {};
+      try { v1 = JSON.parse(localStorage.getItem(METER_AUTO_KEY_V1) || 'null'); } catch (e) {}
+      try { v2 = JSON.parse(localStorage.getItem(METER_AUTO_KEY) || '{}') || {}; } catch (e) {}
+      METER_IDS.forEach((id) => {
+        if (autoValid(v2[id])) {
+          meterAutoMem.byId[id] = { on: v2[id].on, lat: v2[id].lat };
+          meterAutoMem.explicit[id] = true;
+        } else if (autoValid(v1)) {
+          meterAutoMem.byId[id] = { on: v1.on, lat: v1.lat };
+        } else {
+          meterAutoMem.byId[id] = { on: true, lat: 1.5 };
+        }
+      });
     }
-    function getMeterAuto() {
+    function getMeterAuto(id) {
       meterAutoLoad();
-      return { lat: meterAutoMem.lat, on: meterAutoMem.on };
-    }
-    function setMeterAuto(patch) {
-      meterAutoLoad();
-      if (patch.lat !== undefined && Number.isFinite(patch.lat) && patch.lat >= 0 && patch.lat <= 5) meterAutoMem.lat = patch.lat;
-      if (patch.on !== undefined) meterAutoMem.on = Boolean(patch.on);
-      meterAutoSaveLocal();
-      meterMem.dirtyAt = Date.now();   // 가져오는 중인 서버 값이 방금 바꾼 설정을 덮지 않게
-      meterEmit();
-      meterAutoPush();
+      return meterAutoMem.byId[id] || { on: true, lat: 1.5 };
     }
     function meterAutoSaveLocal() {
-      try { localStorage.setItem(METER_AUTO_KEY, JSON.stringify({ lat: meterAutoMem.lat, on: meterAutoMem.on })); } catch (e) {}
+      const o = {};
+      METER_IDS.forEach((id) => { if (meterAutoMem.explicit[id]) o[id] = meterAutoMem.byId[id]; });
+      try { localStorage.setItem(METER_AUTO_KEY, JSON.stringify(o)); } catch (e) {}
     }
-    // 실패해도 시계 연결 상태 표시는 건드리지 않음(자동 보정 설정만 이 기기에 남음)
-    async function meterAutoPush() {
+    function setMeterAuto(id, patch) {
+      meterAutoLoad();
+      const cur = getMeterAuto(id);
+      const next = { on: cur.on, lat: cur.lat };
+      if (patch.lat !== undefined && Number.isFinite(patch.lat) && patch.lat >= 0 && patch.lat <= 5) next.lat = patch.lat;
+      if (patch.on !== undefined) next.on = Boolean(patch.on);
+      meterAutoMem.byId[id] = next;
+      meterAutoMem.explicit[id] = true;
+      meterAutoMem.changedAt[id] = Date.now();
+      meterAutoSaveLocal();
+      meterEmit();
+      meterAutoPush(id);
+    }
+    // 실패해도 시계 연결 상태 표시는 건드리지 않음(이 설정만 이 기기에 남음)
+    async function meterAutoPush(id) {
       if (!meterMem.base) return;
       meterAutoLoad();
+      const a = getMeterAuto(id);
+      meterAutoMem.pushing += 1;
       try {
-        await rtdbFetch(`${meterMem.base}/auto.json`, {
+        await rtdbFetch(`${meterMem.base}/auto/${id}.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ on: meterAutoMem.on, lat: meterAutoMem.lat }),
+          body: JSON.stringify({ on: a.on, lat: a.lat }),
         });
-      } catch (e) {}
+      } catch (e) {
+      } finally {
+        meterAutoMem.pushing -= 1;
+      }
+    }
+    // 서버 값 반영: 계량기마다 따로. 방금 바꾼 것·올리는 중인 것은 건드리지 않음
+    function meterAutoApplyServer(ra) {
+      meterAutoLoad();
+      const legacy = autoValid(ra) ? ra : null;      // 예전 공통 설정(auto.on / auto.lat)
+      let changed = false;
+      METER_IDS.forEach((id) => {
+        if (meterAutoMem.pushing > 0 || Date.now() - (meterAutoMem.changedAt[id] || 0) < 10000) return;
+        const r = ra && ra[id];
+        if (autoValid(r)) {
+          meterAutoMem.byId[id] = { on: r.on, lat: r.lat };
+          meterAutoMem.explicit[id] = true;
+          changed = true;
+        } else if (meterAutoMem.explicit[id]) {
+          meterAutoPush(id);                          // 서버에 아직 없으면 이 기기 설정을 올려줌
+        } else {
+          if (legacy) meterAutoMem.byId[id] = { on: legacy.on, lat: legacy.lat };
+          meterAutoMem.explicit[id] = true;
+          changed = true;
+          meterAutoPush(id);
+        }
+      });
+      if (changed) meterAutoSaveLocal();
     }
     function meterAutoAdjust(id, target) {
       meterAutoLoad();
-      if (!meterAutoMem.on) return;
+      const auto = getMeterAuto(id);
+      if (!auto.on) return;
       const cfg = getMeterCfg(id);
       const t = Number(target);
       if (!cfg.configured || !(t >= 1 && t <= cfg.count)) return;
-      const seen = Date.now() - meterAutoMem.lat * 1000;   // 그 번호를 보고 있던 시각(추정)
+      const seen = Date.now() - auto.lat * 1000;   // 그 번호를 보고 있던 시각(추정)
       const sync = getMeterSync(id);
       if (sync && seen >= sync.t) {
         const steps = Math.floor((seen - sync.t) / (cfg.sec * 1000));
@@ -1001,21 +1041,32 @@
       return (goods.length ? goods : cands).slice(0, 3).sort((a, b) => a.s0 - b.s0);
     }
 
-    // ---- 입력 지연 기록 -----------------------------------------------------
-    // 빈 칸에 첫 글자를 치는 순간, 그 번호가 마지막으로 뜬 시점부터 몇 초 지났는지 기록. 최근 60건만 유지.
-    // d = 번호가 뜬 뒤 첫 글자까지 걸린 시간. 한 번호 표시 시간(예: 5초) 안이면 inWin, 넘으면 이미 지나간 뒤(시계 오차·늦은 입력)라 평균에서 뺌.
+    // ---- 입력 지연 기록 (계량기별) --------------------------------------------
+    // 빈 칸에 첫 글자를 치는 순간, 그 번호가 뜬 시각(기준시간)과의 차이를 초 단위로 기록. 최근 90건만 유지.
+    // d = 입력 시각 − 기준시간. 번호가 뜨기 전에 쳤으면 −, 뜬 뒤에 쳤으면 +. 한 바퀴 안에서 가장 가까운 기준시간을 잡음.
     // 서버 연동 중이면 meterClock/delaylog/<시각_계량기_번호> 로 한 건씩 올리고(덮어쓰기 없음), 모든 기기가 같은 기록을 봄.
     // p:1 = 아직 서버에 못 올린 기록(연동 전·오프라인) → 다음 가져오기 때 다시 올림.
     const DELAY_LOG_KEY = 'gumchim_meter_delaylog_v1';
     const DELAY_SYNCED_KEY = 'gumchim_meter_delaylog_synced_v1';
-    const DELAY_MAX = 60;
+    const DELAY_MAX = 90;
     let delayLogCache = null;
     const delayKey = (x) => `${x.t}_${x.id}_${x.num}`;
+    // 예전 기록(v 없음)은 0~한 바퀴 값이었으므로 가까운 쪽 +/- 값으로 바꿔 읽음
+    function normDelay(x) {
+      if (x.v === 2) return x;
+      const cfg = getMeterCfg(x.id);
+      const cycle = cfg.count * cfg.sec;
+      let d = cycle > 0 ? x.d % cycle : x.d;
+      if (cycle > 0 && d >= cycle / 2) d -= cycle;
+      return { ...x, d: Math.round(d * 10) / 10, v: 2 };
+    }
     function getDelayLog() {
       if (delayLogCache) return delayLogCache;
       try {
         const a = JSON.parse(localStorage.getItem(DELAY_LOG_KEY) || '[]');
-        delayLogCache = Array.isArray(a) ? a.filter((x) => x && Number.isFinite(x.t) && Number.isFinite(x.d)).slice(-DELAY_MAX) : [];
+        delayLogCache = Array.isArray(a)
+          ? a.filter((x) => x && Number.isFinite(x.t) && Number.isFinite(x.d) && typeof x.id === 'string').map(normDelay).slice(-DELAY_MAX)
+          : [];
       } catch (e) { delayLogCache = []; }
       return delayLogCache;
     }
@@ -1030,7 +1081,7 @@
         const res = await rtdbFetch(`${meterMem.base}/delaylog/${delayKey(x)}.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ t: x.t, id: x.id, num: x.num, d: x.d, inWin: Boolean(x.inWin) }),
+          body: JSON.stringify({ t: x.t, id: x.id, num: x.num, d: x.d, v: 2 }),
         });
         if (!res.ok) return;
         const cur = getDelayLog();
@@ -1049,7 +1100,7 @@
       if (rd && typeof rd === 'object') {
         Object.values(rd).forEach((v) => {
           if (v && Number.isFinite(v.t) && Number.isFinite(v.d) && Number.isFinite(v.num) && typeof v.id === 'string') {
-            srv.push({ t: v.t, id: v.id, num: v.num, d: v.d, inWin: Boolean(v.inWin) });
+            srv.push(normDelay({ t: v.t, id: v.id, num: v.num, d: v.d, v: v.v }));
           }
         });
       }
@@ -1073,15 +1124,23 @@
       try { localStorage.setItem(DELAY_SYNCED_KEY, '1'); } catch (e) {}
       saveDelayLog([...srv, ...pend].sort((a, b) => a.t - b.t));
     }
-    // 서버 연동 중이면 서버 기록까지 지움(실패하면 지우지 않고 false)
-    async function clearDelayLog() {
-      if (meterMem.base) {
+    // 이 계량기 기록만 지움(서버 연동 중이면 서버에서도. 실패하면 지우지 않고 false)
+    async function clearDelayLog(id) {
+      const cur = getDelayLog();
+      const mine = cur.filter((x) => x.id === id);
+      if (meterMem.base && mine.length) {
+        const drop = {};
+        mine.forEach((x) => { drop[delayKey(x)] = null; });
         try {
-          const res = await rtdbFetch(`${meterMem.base}/delaylog.json`, { method: 'DELETE' });
+          const res = await rtdbFetch(`${meterMem.base}/delaylog.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(drop),
+          });
           if (!res.ok) return false;
         } catch (e) { return false; }
       }
-      saveDelayLog([]);
+      saveDelayLog(getDelayLog().filter((x) => x.id !== id));
       return true;
     }
     function meterDelayRecord(id, target) {
@@ -1092,12 +1151,75 @@
       if (!cfg.configured || !sync || !(t >= 1 && t <= cfg.count)) return;
       const stepMs = cfg.sec * 1000;
       const cycle = stepMs * cfg.count;
-      const start0 = sync.t + ((t - sync.num + cfg.count) % cfg.count) * stepMs;
-      if (now < start0) return;                       // 방금 맞춘 직후라 판단 불가
-      const d = (now - start0) % cycle;
-      const entry = { t: now, id, num: t, d: Math.round(d / 100) / 10, inWin: d < stepMs, p: 1 };
+      const start0 = sync.t + ((t - sync.num + cfg.count) % cfg.count) * stepMs;   // 맞춘 시각 이후 처음 뜨는 시각
+      let d = (((now - start0) % cycle) + cycle) % cycle;                          // 0 ~ 한 바퀴
+      if (d >= cycle / 2) d -= cycle;                                              // 가장 가까운 기준시간 쪽으로 (−면 빨리, +면 늦게)
+      const entry = { t: now, id, num: t, d: Math.round(d / 100) / 10, v: 2, p: 1 };
       saveDelayLog([...getDelayLog(), entry]);
       delayPush(entry);
+    }
+
+    // 입력 설정 안에 들어가는 계량기별 입력 지연 기록
+    function MeterDelayLog({ id }) {
+      const { cfg } = useMeterClock(id);
+      const [err, setErr] = useState(false);
+      const log = getDelayLog().filter((x) => x.id === id);
+      const okList = log.filter((x) => x.d >= 0 && x.d < cfg.sec).slice(-20);   // 번호가 떠 있는 동안 입력한 것
+      const avg = okList.length ? okList.reduce((a, x) => a + x.d, 0) / okList.length : null;
+      const outCnt = log.slice(-20).filter((x) => !(x.d >= 0 && x.d < cfg.sec)).length;
+      const sgn = (d) => `${d >= 0 ? '+' : '-'}${Math.abs(d).toFixed(1)}초`;
+      return (
+        <div className="w-full pt-2 border-t border-slate-200">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="text-xs font-extrabold text-slate-700">📝 입력 지연 기록</div>
+            {avg !== null && (
+              <div className="text-xs font-bold text-slate-600">
+                평균 <span className="font-mono text-blue-700">{sgn(avg)}</span>
+                <span className="text-slate-400"> (최근 {okList.length}건)</span>
+              </div>
+            )}
+          </div>
+          {log.length === 0 ? (
+            <div className="mt-1 text-[11px] font-medium text-slate-400">번호 시계를 맞춘 뒤 이 계량기 값을 입력하면 여기에 남아요.</div>
+          ) : (
+            <div className="mt-1.5 space-y-0.5 text-[11px] font-mono font-bold text-slate-700 tabular-nums">
+              {log.slice(-6).reverse().map((x) => {
+                const inWin = x.d >= 0 && x.d < cfg.sec;
+                return (
+                  <div key={x.t + '_' + x.num} className={inWin ? '' : 'text-amber-600'}>
+                    {fmtHMS(x.t)} <span className="font-sans">{x.num}번</span> · {sgn(x.d)}
+                    <span className="font-medium text-slate-400"> (기준 {fmtHMS(x.t - Math.round(x.d * 1000))}{x.d < 0 ? ' · 번호 뜨기 전' : !inWin ? ' · 번호 지난 뒤' : ''})</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+            {avg !== null && (
+              <button
+                type="button"
+                onClick={() => setMeterAuto(id, { lat: Math.min(5, Math.max(0, Math.round(avg * 10) / 10)) })}
+                className="px-2 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-extrabold active:scale-95"
+              >
+                평균 {avg.toFixed(1)}초를 이 계량기 입력 지연에 적용
+              </button>
+            )}
+            {log.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => { setErr(!(await clearDelayLog(id))); }}
+                className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-600 active:scale-95"
+              >
+                이 계량기 기록 지우기
+              </button>
+            )}
+          </div>
+          {err && <div className="mt-1 text-[11px] font-extrabold text-rose-600">서버 기록을 지우지 못했어요. 연결을 확인하고 다시 눌러 주세요.</div>}
+          <div className="mt-1 text-[11px] font-medium text-slate-400">
+            기준 = 그 번호가 뜬 시각. 번호가 뜨기 전에 쳤으면 −, 뜬 뒤에 쳤으면 +(가장 가까운 쪽 기준). 평균은 번호가 떠 있는 동안 입력한 것만 계산. 서버 연동 중이면 모든 기기가 같은 기록을 봐요(전체 최근 {DELAY_MAX}건).
+          </div>
+        </div>
+      );
     }
 
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
@@ -1117,7 +1239,6 @@
     function MeterTimingPlanner({ ind, gen }) {
       const [, setTick] = useState(0);
       const [pref, setPref] = useState(loadPlanPref);
-      const [clearErr, setClearErr] = useState(false);
       useEffect(() => {
         const bump = () => setTick((n) => n + 1);
         window.addEventListener('meterclock-change', bump);
@@ -1157,13 +1278,6 @@
       }
       const remain = Math.max(0, Math.floor((targetMs - now) / 1000));
       const numsTxt = (n) => n.join('→');
-      const dlog = getDelayLog();
-      const dIn = dlog.filter((x) => x.inWin).slice(-30);
-      const dAvg = dIn.length ? dIn.reduce((a, x) => a + x.d, 0) / dIn.length : null;
-      const dMin = dIn.length ? Math.min(...dIn.map((x) => x.d)) : null;
-      const dMax = dIn.length ? Math.max(...dIn.map((x) => x.d)) : null;
-      const dOut = dlog.slice(-30).filter((x) => !x.inWin).length;
-      const meterName = { ind: '산업용', gen: '일반용', ev: '전기차' };
       return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
           <div className="flex items-center gap-3 flex-wrap">
@@ -1256,57 +1370,6 @@
                   </div>
                 </div>
               )}
-              <div className="pt-2.5 border-t border-slate-200">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className="text-xs font-extrabold text-slate-700">📝 입력 지연 기록</div>
-                  {dAvg !== null && (
-                    <div className="text-xs font-bold text-slate-600">
-                      최근 {dIn.length}건 평균 <span className="font-mono text-blue-700">{dAvg.toFixed(1)}초</span>
-                      <span className="text-slate-400"> (최소 {dMin.toFixed(1)} · 최대 {dMax.toFixed(1)})</span>
-                      {dOut > 0 && <span className="text-amber-600"> · 번호 지난 뒤 입력 {dOut}건 제외</span>}
-                    </div>
-                  )}
-                  <div className="ml-auto flex items-center gap-1.5">
-                    {dAvg !== null && (
-                      <button
-                        type="button"
-                        onClick={() => setMeterAuto({ lat: Math.min(5, Math.max(0, Math.round(dAvg * 10) / 10)) })}
-                        className="px-2 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-extrabold active:scale-95"
-                      >
-                        평균을 자동 보정 지연에 적용
-                      </button>
-                    )}
-                    {dlog.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={async () => { setClearErr(!(await clearDelayLog())); }}
-                        className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-600 active:scale-95"
-                      >
-                        기록 지우기
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {dlog.length === 0 ? (
-                  <div className="mt-1 text-[11px] font-medium text-slate-400">
-                    번호 시계를 맞춘 뒤 검침값을 입력하면, 그 번호가 뜬 지 몇 초 만에 첫 글자를 쳤는지 여기에 남아요.
-                  </div>
-                ) : (
-                  <div className="mt-1.5 space-y-0.5 text-[11px] font-mono font-bold text-slate-700 tabular-nums">
-                    {dlog.slice(-8).reverse().map((x) => (
-                      <div key={x.t + x.id + x.num} className={x.inWin ? '' : 'text-amber-600'}>
-                        {fmtHMS(x.t)} <span className="font-sans">{meterName[x.id] || x.id} {x.num}번</span> · +{x.d.toFixed(1)}초{x.inWin ? '' : ' (번호 지난 뒤)'}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {clearErr && (
-                  <div className="mt-1 text-[11px] font-extrabold text-rose-600">서버 기록을 지우지 못했어요. 연결을 확인하고 다시 눌러 주세요.</div>
-                )}
-                <div className="mt-1 text-[11px] font-medium text-slate-400">
-                  번호가 뜬 순간부터 첫 글자를 칠 때까지의 시간이에요. 번호를 늦게 본 만큼도 포함돼요. 서버 연동 중이면 모든 기기가 같은 기록을 봐요(최근 {DELAY_MAX}건).
-                </div>
-              </div>
             </div>
           )}
         </div>
@@ -1321,8 +1384,8 @@
       const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
       const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
       const [cfgErr, setCfgErr] = useState('');
-      const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
-      const autoCfg = getMeterAuto();
+      const [latIn, setLatIn] = useState(() => String(getMeterAuto(id).lat));
+      const autoCfg = getMeterAuto(id);
       const autoNote = meterAutoMem.note[id];
       useEffect(() => {
         if (Number(latIn) !== autoCfg.lat) setLatIn(String(autoCfg.lat));
@@ -1433,36 +1496,44 @@
               </button>
               {cfgErr && <span className="text-rose-600">{cfgErr}</span>}
               <div className="w-full text-[11px] font-medium text-slate-400">설정을 바꾸면 다시 맞춰야 해요.</div>
-              <div className="w-full flex items-center gap-2 flex-wrap pt-2 mt-1 border-t border-slate-200">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoCfg.on}
-                  onClick={() => setMeterAuto({ on: !autoCfg.on })}
-                  className="flex items-center gap-2 active:scale-95"
-                >
-                  <span className={`relative inline-block w-10 h-6 rounded-full transition-colors ${autoCfg.on ? 'bg-blue-600' : 'bg-slate-300'}`}>
-                    <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${autoCfg.on ? 'left-[1.15rem]' : 'left-0.5'}`} />
-                  </span>
-                  <span>입력할 때 자동 보정 {autoCfg.on ? '켜짐' : '꺼짐'}</span>
-                </button>
-                <span className="text-slate-400">· 입력 지연</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="5"
-                  value={latIn}
-                  onChange={(e) => {
-                    setLatIn(e.target.value);
-                    const v = Number(e.target.value);
-                    if (e.target.value !== '' && Number.isFinite(v)) setMeterAuto({ lat: v });
-                  }}
-                  onKeyDown={noEnter}
-                  className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
-                />
-                <span>초</span>
-                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 그 번호가 떠 있던 것으로 계산해요. (켜짐/꺼짐·지연값은 모든 기기 공유)</div>
+              <div className="w-full pt-2 mt-1 border-t border-slate-200 space-y-2">
+                <div className="text-xs font-extrabold text-slate-700">
+                  입력 설정 <span className="font-medium text-slate-400">· 바꾸면 바로 적용돼요 ([적용] 안 눌러도 돼요)</span>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoCfg.on}
+                    onClick={() => setMeterAuto(id, { on: !autoCfg.on })}
+                    className="flex items-center gap-2 active:scale-95"
+                  >
+                    <span className={`relative inline-block w-10 h-6 rounded-full transition-colors ${autoCfg.on ? 'bg-blue-600' : 'bg-slate-300'}`}>
+                      <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${autoCfg.on ? 'left-[1.15rem]' : 'left-0.5'}`} />
+                    </span>
+                    <span>입력할 때 자동 보정 {autoCfg.on ? '켜짐' : '꺼짐'}</span>
+                  </button>
+                  <span className="text-slate-400">· 입력 지연</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="5"
+                    value={latIn}
+                    onChange={(e) => {
+                      setLatIn(e.target.value);
+                      const v = Number(e.target.value);
+                      if (e.target.value !== '' && Number.isFinite(v)) setMeterAuto(id, { lat: v });
+                    }}
+                    onKeyDown={noEnter}
+                    className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+                  />
+                  <span>초</span>
+                </div>
+                <div className="text-[11px] font-medium text-slate-400">
+                  빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 그 번호가 떠 있던 것으로 계산해요. 이 계량기에만 적용되고, 켜짐/꺼짐·지연값은 모든 기기가 공유해요.
+                </div>
+                <MeterDelayLog id={id} />
               </div>
             </div>
           )}
