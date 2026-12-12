@@ -853,6 +853,75 @@
       meterPush(id);
     }
 
+    // ---- 입력 시각 기준 자동 보정 -------------------------------------------
+    // 빈 칸에 첫 글자를 치는 순간 = 그 번호가 떠 있던 순간(입력 지연만큼 앞당김)으로 보고 시계를 살짝 보정.
+    // 한 칸(간격 1회) 안쪽 어긋남만 자동 보정하고, 그보다 크면 묻기만 함. 설정은 이 기기에만 저장.
+    const METER_AUTO_KEY = 'gumchim_meter_auto_v1';
+    const meterAutoMem = { loaded: false, lat: 1.5, on: true, pend: {}, note: {} };
+    function meterAutoLoad() {
+      if (meterAutoMem.loaded) return;
+      meterAutoMem.loaded = true;
+      try {
+        const o = JSON.parse(localStorage.getItem(METER_AUTO_KEY) || '{}');
+        if (Number.isFinite(o.lat) && o.lat >= 0 && o.lat <= 5) meterAutoMem.lat = o.lat;
+        if (typeof o.on === 'boolean') meterAutoMem.on = o.on;
+      } catch (e) {}
+    }
+    function getMeterAuto() {
+      meterAutoLoad();
+      return { lat: meterAutoMem.lat, on: meterAutoMem.on };
+    }
+    function setMeterAuto(patch) {
+      meterAutoLoad();
+      if (patch.lat !== undefined && Number.isFinite(patch.lat) && patch.lat >= 0 && patch.lat <= 5) meterAutoMem.lat = patch.lat;
+      if (patch.on !== undefined) meterAutoMem.on = Boolean(patch.on);
+      try { localStorage.setItem(METER_AUTO_KEY, JSON.stringify({ lat: meterAutoMem.lat, on: meterAutoMem.on })); } catch (e) {}
+      meterEmit();
+    }
+    function meterAutoAdjust(id, target) {
+      meterAutoLoad();
+      if (!meterAutoMem.on) return;
+      const cfg = getMeterCfg(id);
+      const sync = getMeterSync(id);
+      const t = Number(target);
+      if (!cfg.configured || !sync || !(t >= 1 && t <= cfg.count)) return;
+      const step = cfg.sec * 1000;
+      const cycle = step * cfg.count;
+      const seen = Date.now() - meterAutoMem.lat * 1000;   // 그 번호를 보고 있던 시각(추정)
+      const e = seen - sync.t;
+      if (e < 0) return;                                    // 방금 맞춘 직후 입력 → 판단 불가
+      const pos = ((e % cycle) + cycle) % cycle;
+      const start0 = ((t - sync.num + cfg.count) % cfg.count) * step;
+      const half = step / 2;
+      let diff = pos - (start0 + half);
+      diff = ((((diff + cycle / 2) % cycle) + cycle) % cycle) - cycle / 2;
+      delete meterAutoMem.pend[id];
+      if (Math.abs(diff) <= half) return;                   // 이미 맞음
+      const margin = Math.min(300, step * 0.1);
+      const d = Math.round(diff - Math.sign(diff) * (half - margin));
+      if (Math.abs(d) <= step) {
+        setMeterSync(id, { num: sync.num, t: sync.t + d });
+        meterAutoMem.note[id] = { d, at: Date.now() };
+      } else {
+        meterAutoMem.pend[id] = { d, baseT: sync.t, at: Date.now() };
+      }
+      meterEmit();
+    }
+    function meterAutoApplyPend(id) {
+      const pd = meterAutoMem.pend[id];
+      const sync = getMeterSync(id);
+      delete meterAutoMem.pend[id];
+      if (pd && sync && sync.t === pd.baseT) {
+        setMeterSync(id, { num: sync.num, t: sync.t + pd.d });
+        meterAutoMem.note[id] = { d: pd.d, at: Date.now() };
+      }
+      meterEmit();
+    }
+    function meterAutoDismissPend(id) {
+      delete meterAutoMem.pend[id];
+      meterEmit();
+    }
+
     // 맞춘 순간 기준으로 지금 떠 있을 번호 계산 (250ms마다 이 컴포넌트만 다시 그림)
     function useMeterClock(id) {
       const [, setTick] = useState(0);
@@ -904,6 +973,11 @@
       const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
       const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
       const [cfgErr, setCfgErr] = useState('');
+      const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
+      const autoCfg = getMeterAuto();
+      const autoNote = meterAutoMem.note[id];
+      const autoPend = meterAutoMem.pend[id];
+      const fmtSec = (ms) => (Math.abs(ms) / 1000).toFixed(1);
       useEffect(() => {
         setPick(String(defaultNum));
       }, [defaultNum]);
@@ -957,6 +1031,18 @@
             {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${sync ? ` · 맞춘 지 ${agoMin}분 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지 도는지 먼저 설정하고 [적용]을 눌러주세요.'}
             {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
           </div>
+          {autoNote && Date.now() - autoNote.at < 8000 && (
+            <div className="mt-1 text-[11px] font-bold text-emerald-600">
+              ⏱ 입력 시각 기준 자동 보정: 시계를 {fmtSec(autoNote.d)}초 {autoNote.d > 0 ? '늦췄어요' : '당겼어요'}
+            </div>
+          )}
+          {autoPend && Date.now() - autoPend.at < 30000 && (
+            <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-300 p-2 text-[11px] font-bold text-amber-800 flex items-center gap-2 flex-wrap">
+              <span>시계가 많이 틀어진 것 같아요 (약 {fmtSec(autoPend.d)}초). 맞출까요?</span>
+              <button type="button" onClick={() => meterAutoApplyPend(id)} className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-extrabold active:scale-95">맞추기</button>
+              <button type="button" onClick={() => meterAutoDismissPend(id)} className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-extrabold active:scale-95">무시</button>
+            </div>
+          )}
           {showCfg && (
             <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
               <div className="w-full flex items-center gap-2 flex-wrap pb-2 mb-1 border-b border-slate-200">
@@ -1005,6 +1091,33 @@
               </button>
               {cfgErr && <span className="text-rose-600">{cfgErr}</span>}
               <div className="w-full text-[11px] font-medium text-slate-400">설정을 바꾸면 다시 맞춰야 해요.</div>
+              <div className="w-full flex items-center gap-2 flex-wrap pt-2 mt-1 border-t border-slate-200">
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={autoCfg.on}
+                    onChange={(e) => setMeterAuto({ on: e.target.checked })}
+                  />
+                  <span>입력할 때 자동 보정</span>
+                </label>
+                <span className="text-slate-400">· 입력 지연</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="5"
+                  value={latIn}
+                  onChange={(e) => {
+                    setLatIn(e.target.value);
+                    const v = Number(e.target.value);
+                    if (e.target.value !== '' && Number.isFinite(v)) setMeterAuto({ lat: v });
+                  }}
+                  onKeyDown={noEnter}
+                  className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+                />
+                <span>초</span>
+                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 번호를 본 것으로 계산해요. (이 기기에만 저장)</div>
+              </div>
             </div>
           )}
         </div>
@@ -3631,6 +3744,7 @@
                                     isDirtyInputRef.current = true;
                                     const next = [...formInd];
                                     const rawInd = cleanNumericInput(e.target.value);
+                                    if (!formInd[idx] && rawInd.length === 1) meterAutoAdjust('ind', badge);
                                     const stInd = tailStep(tailStoreRef.current, 'ind' + idx, rawInd, formInd[idx], prevVal, 2, (d) => autoTailInt(d, '', prevVal, 2));
                                     next[idx] = stInd.handled ? stInd.value : rawInd;
                                     setFormInd(next);
@@ -3733,6 +3847,7 @@
                                     isDirtyInputRef.current = true;
                                     const next = [...formGen];
                                     const rawGen = e.target.value;
+                                    if (!formGen[idx] && rawGen.length === 1) meterAutoAdjust('gen', badge);
                                     const mDot = /^(\d)\.(\d{2})$/.exec(rawGen);   // 3.12 처럼 소수점을 찍어도 끝 3자리로 보고 완성
                                     const stG = mDot ? { handled: false } : tailStep(tailStoreRef.current, 'gen' + idx, rawGen, formGen[idx], prevVal, 3, (d) => autoTailGen(d, '', prevVal));
                                     if (mDot && isValidNum(prevVal)) {
@@ -6475,6 +6590,7 @@
                             setDirty('ev', true);
                             const next = [...evCurr];
                             next[idx] = cleanNumericInput(e.target.value);
+                            if (!evCurr[idx] && next[idx].length === 1) meterAutoAdjust('ev', badge);
                             setEvCurr(next);
                           }}
                           placeholder="당월말 입력"
