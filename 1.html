@@ -726,87 +726,148 @@
     }
 
     // =========================================================================
-    // 4-1. 현재 계량기 번호 추정 (매일 오후 5시 검침값을 기준으로 시간 경과만큼 외삽)
+    // 4-1. 계량기 화면 번호 시계 (번호가 일정 간격으로 돌아가므로 한 번 맞추면 계속 계산)
     // =========================================================================
-    const EST_READ_HOUR_KST = 17; // 매일 검침 시각(오후 5시)
+    const METER_CLOCK_KEY = 'gumchim_meter_clock_v1';
+    const METER_STEP_MS = 5000; // 번호가 바뀌는 간격(5초)
 
-    function readingTimeMs(ymd) {
-      const [y, m, d] = ymd.split('-').map(Number);
-      return Date.UTC(y, m - 1, d, EST_READ_HOUR_KST - 9, 0, 0);
-    }
-
-    // 최근 검침 기록(3값이 모두 입력된 날, 오래된 순). 말일 칸은 검침 번호가 달라서 제외
-    function getRecentElectricSeries(workspace, kind, nowMs, lookbackDays = 8) {
-      const series = [];
-      let ymd = getKSTParts(new Date(nowMs)).ymd;
-      for (let n = 0; n < lookbackDays; n++) {
-        const ym = ymd.slice(0, 7);
-        const dayNum = Number(ymd.slice(8, 10));
-        const e = workspace.months?.[ym]?.days?.[String(dayNum)];
-        const arr = e && e[kind];
-        if (dayNum !== getDaysInMonth(ym) && arr && arr.every(isValidNum)) {
-          series.unshift({ ymd, t: readingTimeMs(ymd), v: arr.map(Number) });
-        }
-        ymd = shiftDateYMD(ymd, -1);
+    function loadMeterSync(id) {
+      try {
+        const o = JSON.parse(localStorage.getItem(METER_CLOCK_KEY) || '{}');
+        const v = o[id];
+        return v && Number.isFinite(v.num) && Number.isFinite(v.t) ? v : null;
+      } catch (e) {
+        return null;
       }
-      return series;
     }
 
-    function estimateElectricNow(workspace, kind, nowMs) {
-      const s = getRecentElectricSeries(workspace, kind, nowMs);
-      if (s.length < 2) return null;
-      const first = s[0];
-      const last = s[s.length - 1];
-      const span = last.t - first.t;
-      if (span <= 0) return null;
-      const elapsed = Math.max(0, nowMs - last.t);
-      return {
-        baseYmd: last.ymd,
-        values: last.v.map((lv, i) => lv + Math.max(0, (lv - first.v[i]) / span) * elapsed),
-      };
+    function saveMeterSync(id, val) {
+      try {
+        const o = JSON.parse(localStorage.getItem(METER_CLOCK_KEY) || '{}');
+        o[id] = val;
+        localStorage.setItem(METER_CLOCK_KEY, JSON.stringify(o));
+      } catch (e) {}
     }
 
-    function LiveMeterEstimate({ workspace }) {
+    // 맞춘 순간(sync.num, sync.t) 기준으로 지금 떠 있을 번호와, 그 번호가 뜬 지 몇 ms 지났는지
+    function meterNumberNow(sync, count, nowMs) {
+      const elapsed = Math.max(0, nowMs - sync.t);
+      const steps = Math.floor(elapsed / METER_STEP_MS);
+      return { num: ((sync.num - 1 + steps) % count) + 1, inStepMs: elapsed - steps * METER_STEP_MS };
+    }
+
+    // 목표 번호가 뜨기까지 남은 ms (이미 떠 있으면 0)
+    function msUntilMeterNumber(cur, target, count) {
+      const delta = (target - cur.num + count) % count;
+      return delta === 0 ? 0 : delta * METER_STEP_MS - cur.inStepMs;
+    }
+
+    function MeterClockCard({ id, title, count, targets, targetLabels }) {
+      const [sync, setSync] = useState(() => loadMeterSync(id));
+      const [pick, setPick] = useState(String(targets[0] || 1));
       const [nowMs, setNowMs] = useState(Date.now());
       useEffect(() => {
-        const id = setInterval(() => setNowMs(Date.now()), 5000);
-        return () => clearInterval(id);
+        const timer = setInterval(() => setNowMs(Date.now()), 250);
+        return () => clearInterval(timer);
       }, []);
-      const groups = [
-        { title: '산업용', est: estimateElectricNow(workspace, 'ind', nowMs), labels: ['13 주간', '14 저녁', '15 야간'] },
-        { title: '일반용', est: estimateElectricNow(workspace, 'gen', nowMs), labels: ['4', '5', '6'] },
-      ].filter((g) => g.est);
-      if (groups.length === 0) return null;
-      const fmt = (v) => (Math.floor(v * 100 + 1e-6) / 100).toFixed(2);
-      const k = getKSTParts(new Date(nowMs));
-      const oldest = Math.min(...groups.map((g) => readingTimeMs(g.est.baseYmd)));
-      const stale = nowMs - oldest > 48 * 3600 * 1000;
+      useEffect(() => {
+        setPick(String(targets[0] || 1));
+      }, [targets.join(',')]);
+
+      const pickNum = Number(pick);
+      const pickOk = Number.isInteger(pickNum) && pickNum >= 1 && pickNum <= count;
+      const doSync = () => {
+        if (!pickOk) return;
+        const v = { num: pickNum, t: Date.now() };
+        saveMeterSync(id, v);
+        setSync(v);
+      };
+      const cur = sync ? meterNumberNow(sync, count, nowMs) : null;
+      const agoMin = sync ? Math.floor((nowMs - sync.t) / 60000) : 0;
+
+      return (
+        <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+          <div className="flex items-center justify-between mb-2">
+            <div className="text-sm font-extrabold text-slate-800">
+              {title} <span className="text-[11px] font-bold text-slate-400">({count}번까지 · 5초마다)</span>
+            </div>
+            {sync && <div className="text-[11px] font-bold text-slate-500">맞춘 지 {agoMin}분 전</div>}
+          </div>
+          {cur ? (
+            <div>
+              <div className="flex items-end gap-2 mb-2">
+                <span className="text-xs font-bold text-slate-500">지금</span>
+                <span className="font-mono text-4xl font-extrabold text-blue-700 leading-none">{cur.num}</span>
+                <span className="text-xs font-bold text-slate-500">
+                  번 (다음 번호까지 {Math.ceil((METER_STEP_MS - cur.inStepMs) / 1000)}초)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {targets.map((tn, i) => {
+                  const ms = msUntilMeterNumber(cur, tn, count);
+                  return (
+                    <div
+                      key={tn}
+                      className={`rounded-lg border p-1.5 text-center ${
+                        ms === 0 ? 'bg-emerald-100 border-emerald-400' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold text-slate-500">
+                        {tn}번{targetLabels && targetLabels[i] ? ` ${targetLabels[i]}` : ''}
+                      </div>
+                      <div className="font-mono text-sm font-extrabold text-slate-900">
+                        {ms === 0 ? '지금!' : `${Math.ceil(ms / 1000)}초 후`}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">아직 안 맞췄어요. 계량기에 아래 번호가 뜨는 순간 버튼을 눌러주세요.</p>
+          )}
+          <div className="flex items-center gap-2 mt-2.5">
+            <input
+              type="number"
+              inputMode="numeric"
+              min="1"
+              max={count}
+              value={pick}
+              onChange={(e) => setPick(e.target.value)}
+              className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+            />
+            <button
+              type="button"
+              onClick={doSync}
+              disabled={!pickOk}
+              className="flex-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-extrabold active:scale-95 disabled:opacity-40"
+            >
+              {pickOk ? pickNum : '?'}번이 뜬 지금 맞추기
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function MeterDisplayClock({ indTargets, genTargets }) {
       return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4">
           <div className="flex items-center justify-between flex-wrap gap-1 mb-2">
-            <h3 className="text-sm font-extrabold text-slate-900">⏱️ 현재 계량기 번호 (추정)</h3>
-            <span className="text-[11px] font-bold text-slate-500">{k.hms.slice(0, 5)} 기준 · 최근 검침 평균 사용 속도로 계산</span>
+            <h3 className="text-sm font-extrabold text-slate-900">🔢 계량기 화면 번호 시계</h3>
+            <span className="text-[11px] font-bold text-slate-500">한 번 맞추면 지금 몇 번이 떠 있는지 계산해요</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {groups.map((g) => (
-              <div key={g.title} className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
-                <div className="text-xs font-extrabold text-slate-700 mb-1.5">
-                  {g.title} <span className="font-bold text-slate-400">(마지막 검침 {g.est.baseYmd.slice(5).replace('-', '/')} 오후 5시)</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {g.est.values.map((v, i) => (
-                    <div key={i} className="text-center">
-                      <div className="text-[10px] font-bold text-slate-500">{g.labels[i]}</div>
-                      <div className="font-mono text-sm sm:text-base font-extrabold text-blue-700">{fmt(v)}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+            <MeterClockCard
+              id="ind"
+              title="산업용"
+              count={18}
+              targets={indTargets}
+              targetLabels={indTargets[0] === 13 ? ['주간', '저녁', '야간'] : []}
+            />
+            <MeterClockCard id="gen" title="일반용" count={24} targets={genTargets} />
           </div>
           <p className="text-[11px] text-slate-500 mt-1.5">
-            실제 검침값이 아닌 추정값이라 사용량이 달라지면 차이가 날 수 있어요.
-            {stale ? ' 마지막 검침이 이틀 넘게 지나 오차가 클 수 있습니다.' : ''}
+            계량기와 폰의 시계가 조금씩 달라서 시간이 지나면 어긋날 수 있어요. 안 맞는 것 같으면 다시 맞춰주세요.
           </p>
         </div>
       );
@@ -2984,7 +3045,7 @@
             {/* ============================================================== */}
             {activeTab === 'input' && (
               <div className="space-y-4">
-                <LiveMeterEstimate workspace={workspace} />
+                <MeterDisplayClock indTargets={indNo.map(Number)} genTargets={genNo.map(Number)} />
 
                 {isFirstDayMorningNeedPrev && (
                   <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
