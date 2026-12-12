@@ -854,10 +854,10 @@
     }
 
     // ---- 입력 시각 기준 자동 보정 -------------------------------------------
-    // 빈 칸에 첫 글자를 치는 순간 = 그 번호가 떠 있던 순간(입력 지연만큼 앞당김)으로 보고 시계를 살짝 보정.
-    // 한 칸(간격 1회) 안쪽 어긋남만 자동 보정하고, 그보다 크면 묻기만 함. 설정은 이 기기에만 저장.
+    // 빈 칸에 첫 글자를 치는 순간 = 그 번호가 떠 있는 순간(입력 지연만큼 앞당김)이므로 시계를 그 번호로 바로 맞춤.
+    // 시계가 이미 그 번호를 가리키고 있으면 그대로 둠. 설정은 이 기기에만 저장.
     const METER_AUTO_KEY = 'gumchim_meter_auto_v1';
-    const meterAutoMem = { loaded: false, lat: 1.5, on: true, pend: {}, note: {} };
+    const meterAutoMem = { loaded: false, lat: 1.5, on: true, note: {} };
     function meterAutoLoad() {
       if (meterAutoMem.loaded) return;
       meterAutoMem.loaded = true;
@@ -882,43 +882,16 @@
       meterAutoLoad();
       if (!meterAutoMem.on) return;
       const cfg = getMeterCfg(id);
-      const sync = getMeterSync(id);
       const t = Number(target);
-      if (!cfg.configured || !sync || !(t >= 1 && t <= cfg.count)) return;
-      const step = cfg.sec * 1000;
-      const cycle = step * cfg.count;
+      if (!cfg.configured || !(t >= 1 && t <= cfg.count)) return;
       const seen = Date.now() - meterAutoMem.lat * 1000;   // 그 번호를 보고 있던 시각(추정)
-      const e = seen - sync.t;
-      if (e < 0) return;                                    // 방금 맞춘 직후 입력 → 판단 불가
-      const pos = ((e % cycle) + cycle) % cycle;
-      const start0 = ((t - sync.num + cfg.count) % cfg.count) * step;
-      const half = step / 2;
-      let diff = pos - (start0 + half);
-      diff = ((((diff + cycle / 2) % cycle) + cycle) % cycle) - cycle / 2;
-      delete meterAutoMem.pend[id];
-      if (Math.abs(diff) <= half) return;                   // 이미 맞음
-      const margin = Math.min(300, step * 0.1);
-      const d = Math.round(diff - Math.sign(diff) * (half - margin));
-      if (Math.abs(d) <= step) {
-        setMeterSync(id, { num: sync.num, t: sync.t + d });
-        meterAutoMem.note[id] = { d, at: Date.now() };
-      } else {
-        meterAutoMem.pend[id] = { d, baseT: sync.t, at: Date.now() };
-      }
-      meterEmit();
-    }
-    function meterAutoApplyPend(id) {
-      const pd = meterAutoMem.pend[id];
       const sync = getMeterSync(id);
-      delete meterAutoMem.pend[id];
-      if (pd && sync && sync.t === pd.baseT) {
-        setMeterSync(id, { num: sync.num, t: sync.t + pd.d });
-        meterAutoMem.note[id] = { d: pd.d, at: Date.now() };
+      if (sync && seen >= sync.t) {
+        const steps = Math.floor((seen - sync.t) / (cfg.sec * 1000));
+        if (((sync.num - 1 + steps) % cfg.count) + 1 === t) return;   // 이미 그 번호 → 유지
       }
-      meterEmit();
-    }
-    function meterAutoDismissPend(id) {
-      delete meterAutoMem.pend[id];
+      setMeterSync(id, { num: t, t: seen });
+      meterAutoMem.note[id] = { num: t, at: Date.now() };
       meterEmit();
     }
 
@@ -976,8 +949,6 @@
       const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
       const autoCfg = getMeterAuto();
       const autoNote = meterAutoMem.note[id];
-      const autoPend = meterAutoMem.pend[id];
-      const fmtSec = (ms) => (Math.abs(ms) / 1000).toFixed(1);
       useEffect(() => {
         setPick(String(defaultNum));
       }, [defaultNum]);
@@ -1033,14 +1004,7 @@
           </div>
           {autoNote && Date.now() - autoNote.at < 8000 && (
             <div className="mt-1 text-[11px] font-bold text-emerald-600">
-              ⏱ 입력 시각 기준 자동 보정: 시계를 {fmtSec(autoNote.d)}초 {autoNote.d > 0 ? '늦췄어요' : '당겼어요'}
-            </div>
-          )}
-          {autoPend && Date.now() - autoPend.at < 30000 && (
-            <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-300 p-2 text-[11px] font-bold text-amber-800 flex items-center gap-2 flex-wrap">
-              <span>시계가 많이 틀어진 것 같아요 (약 {fmtSec(autoPend.d)}초). 맞출까요?</span>
-              <button type="button" onClick={() => meterAutoApplyPend(id)} className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-extrabold active:scale-95">맞추기</button>
-              <button type="button" onClick={() => meterAutoDismissPend(id)} className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-extrabold active:scale-95">무시</button>
+              ⏱ 입력한 번호에 맞춰 시계를 자동 보정했어요 (지금 {autoNote.num}번)
             </div>
           )}
           {showCfg && (
@@ -1116,7 +1080,7 @@
                   className="w-14 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
                 />
                 <span>초</span>
-                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 번호를 본 것으로 계산해요. (이 기기에만 저장)</div>
+                <div className="w-full text-[11px] font-medium text-slate-400">빈 칸에 첫 글자를 칠 때, 이 시간만큼 앞서 그 번호가 떠 있던 것으로 계산해요. (이 기기에만 저장)</div>
               </div>
             </div>
           )}
