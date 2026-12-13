@@ -1006,6 +1006,42 @@
     }
 
     const fmtHMS = (ms) => new Date(ms).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hourCycle: 'h23' });
+    const fmtDur = (sec) => {
+      const s = Math.max(0, Math.round(sec));
+      if (s >= 86400) {
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        return `${d}일${h ? ` ${h}시간` : ''}${m ? ` ${m}분` : ''}`;
+      }
+      if (s >= 3600) {
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        return `${h}시간 ${m}분 ${r}초`;
+      }
+      if (s >= 60) {
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${m}분 ${r}초`;
+      }
+      return `${s}초`;
+    };
+    const fmtAgoMin = (min) => {
+      const t = Math.max(0, Math.floor(min));
+      if (t >= 1440) {
+        const d = Math.floor(t / 1440);
+        const h = Math.floor((t % 1440) / 60);
+        const m = t % 60;
+        return `${d}일${h ? ` ${h}시간` : ''}${m && d < 2 ? ` ${m}분` : ''}`;
+      }
+      if (t >= 60) {
+        const h = Math.floor(t / 60);
+        const m = t % 60;
+        return m ? `${h}시간 ${m}분` : `${h}시간`;
+      }
+      return `${t}분`;
+    };
     // steps: [{id,label,nums:[13,14,15],cfg:{count,sec},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
     function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
       const info = steps.map((st) => {
@@ -1285,7 +1321,7 @@
             <div className="font-mono text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{fmtHMS(now)}</div>
             {Number.isFinite(targetMs) && targetMs > now && (
               <div className="text-xs font-bold text-slate-500">
-                {pref.target} 까지 <span className="font-mono text-slate-800">{Math.floor(remain / 60)}분 {remain % 60}초</span>
+                {pref.target} 까지 <span className="font-mono text-slate-800">{fmtDur(remain)}</span>
               </div>
             )}
             <button
@@ -1345,7 +1381,7 @@
                     <div key={c.s0} className={`rounded-xl border px-3 py-2 ${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">{fmtHMS(c.s0)}</span>
-                        <span className="text-xs font-bold text-slate-500">시작 ({Math.round((c.s0 - now) / 1000) >= 0 ? `${Math.round((c.s0 - now) / 1000)}초 후` : '지남'})</span>
+                        <span className="text-xs font-bold text-slate-500">시작 ({Math.round((c.s0 - now) / 1000) >= 0 ? `${fmtDur((c.s0 - now) / 1000)} 후` : '지남'})</span>
                         <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
                           {c.good ? `이동 ${pref.min}~${pref.max}초에 이어짐` : `이동 후 ${c.extra}초 더 대기`}
                         </span>
@@ -1362,7 +1398,7 @@
                   ))}
                   {nowPlan && (
                     <div className="text-xs font-bold text-blue-700">
-                      ⚡ 지금 바로 시작하려면: <span className="font-mono">{fmtHMS(nowPlan.s0)}</span> ({Math.max(0, Math.round((nowPlan.s0 - now) / 1000))}초 후)
+                      ⚡ 지금 바로 시작하려면: <span className="font-mono">{fmtHMS(nowPlan.s0)}</span> ({fmtDur(Math.max(0, (nowPlan.s0 - now) / 1000))} 후)
                     </div>
                   )}
                   <div className="text-[11px] font-medium text-slate-400">
@@ -1440,7 +1476,7 @@
             </button>
           </div>
           <div className="mt-1 text-[11px] font-bold text-slate-400">
-            {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${sync ? ` · 맞춘 지 ${agoMin}분 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지 도는지 먼저 설정하고 [적용]을 눌러주세요.'}
+            {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${sync ? ` · 맞춘 지 ${fmtAgoMin(agoMin)} 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지 도는지 먼저 설정하고 [적용]을 눌러주세요.'}
             {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
           </div>
           {autoNote && Date.now() - autoNote.at < 8000 && (
