@@ -2249,6 +2249,22 @@
       const [showBaseModal, setShowBaseModal] = useState(false);
       const [confirmDialog, setConfirmDialog] = useState(null);
       const fileInputRef = useRef(null);
+      const dayStripRef = useRef(null);
+
+      useEffect(() => {
+        if (activeTab !== 'input') return;
+        const rafId = requestAnimationFrame(() => {
+          const container = dayStripRef.current;
+          if (!container) return;
+          const btn = container.querySelector(`[data-day="${selectedDay}"]`);
+          if (!btn) return;
+          const cRect = container.getBoundingClientRect();
+          const bRect = btn.getBoundingClientRect();
+          const targetLeft = container.scrollLeft + (bRect.left - cRect.left) - (cRect.width / 2) + (bRect.width / 2);
+          container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        });
+        return () => cancelAnimationFrame(rafId);
+      }, [activeTab, selectedYm, selectedDay]);
 
       const showToastMsg = useCallback((message, type = 'success') => {
         setToast({ message, type });
@@ -3583,7 +3599,7 @@
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
+                  <div ref={dayStripRef} className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
                     {Array.from({ length: daysInSelectedMonth }, (_, idx) => idx + 1).map((d) => {
                       const entry = workspace.months?.[selectedYm]?.days?.[String(d)];
                       const ymd = `${selectedYm}-${String(d).padStart(2, '0')}`;
@@ -3595,6 +3611,7 @@
                       return (
                         <button
                           key={d}
+                          data-day={d}
                           type="button"
                           onClick={() => {
                             isDirtyInputRef.current = false;
