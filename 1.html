@@ -2832,6 +2832,23 @@
         document.addEventListener('visibilitychange', check);
         return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); };
       }, []);
+
+      // 변압기 탭 일자 바: 선택된 날짜가 가로 스크롤 가운데 오도록
+      const tempDayStripRef = useRef(null);
+      useEffect(() => {
+        if (activeTab !== 'temp') return;
+        const rafId = requestAnimationFrame(() => {
+          const container = tempDayStripRef.current;
+          if (!container) return;
+          const btn = container.querySelector(`[data-day="${tempDayNum}"]`);
+          if (!btn) return;
+          const cRect = container.getBoundingClientRect();
+          const bRect = btn.getBoundingClientRect();
+          const targetLeft = container.scrollLeft + (bRect.left - cRect.left) - (cRect.width / 2) + (bRect.width / 2);
+          container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        });
+        return () => cancelAnimationFrame(rafId);
+      }, [activeTab, tempYmd]);
       formTempRef.current = formTemp;
       curTempYmdRef.current = tempYmd;
 
@@ -4291,7 +4308,7 @@
                         <DayArrowButton dir={1} onClick={() => moveTempDay(1)} />
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
+                    <div ref={tempDayStripRef} className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
                       {Array.from({ length: daysInTempMonth }, (_, idx) => idx + 1).map((d) => {
                         const ymdD = `${tempYm}-${String(d).padStart(2, '0')}`;
                         const has = Boolean(workspace.tempByDate?.[ymdD]);
@@ -4300,6 +4317,7 @@
                         return (
                           <button
                             key={d}
+                            data-day={d}
                             type="button"
                             onClick={() => setTempYmd(ymdD)}
                             className={`shrink-0 w-10 h-11 rounded-xl flex flex-col items-center justify-center text-xs font-bold border transition ${
@@ -6095,6 +6113,23 @@
       const [selDay, setSelDay] = useState(() => Math.min(Math.max(day || 1, 1), dim));
       useEffect(() => { setSelDay((d) => Math.min(d, dim)); }, [ym, dim]);
 
+      // 일자 바: 선택된 날짜가 가로 스크롤 가운데 오도록
+      const dayStripRef = useRef(null);
+      useEffect(() => {
+        if (mode !== 'day') return;
+        const rafId = requestAnimationFrame(() => {
+          const container = dayStripRef.current;
+          if (!container) return;
+          const btn = container.querySelector(`[data-day="${selDay}"]`);
+          if (!btn) return;
+          const cRect = container.getBoundingClientRect();
+          const bRect = btn.getBoundingClientRect();
+          const targetLeft = container.scrollLeft + (bRect.left - cRect.left) - (cRect.width / 2) + (bRect.width / 2);
+          container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+        });
+        return () => cancelAnimationFrame(rafId);
+      }, [mode, selDay, ym]);
+
       const ymdOf = (d) => `${ym}-${String(d).padStart(2, '0')}`;
       const toNums = (arr) => arr.map((v) => (isValidNum(v) ? Number(v) : null));
       const dayData = (d) => {
@@ -6147,10 +6182,11 @@
                   <DayArrowButton dir={1} disabled={selDay >= dim} onClick={() => setSelDay((d) => Math.min(dim, d + 1))} />
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
+              <div ref={dayStripRef} className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
                 {Array.from({ length: dim }, (_, i) => i + 1).map((d) => (
                   <button
                     key={d}
+                    data-day={d}
                     type="button"
                     onClick={() => setSelDay(d)}
                     className={`shrink-0 w-9 h-9 rounded-full text-xs font-bold border ${
