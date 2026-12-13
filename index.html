@@ -3594,12 +3594,12 @@
           {/* 상단 헤더 (PC에서만 상단 고정, 모바일에서는 스크롤 시 자연스럽게 넘어가 입력 화면 극대화) */}
           <header className="bg-slate-900 text-white shadow-md md:sticky md:top-0 z-30">
             <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1 sm:py-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 w-full sm:w-auto">
                 <div className="hidden sm:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-600 items-center justify-center font-extrabold text-amber-300 text-base sm:text-lg shadow-inner shrink-0">
                   ⚡
                 </div>
-                <div>
-                  <h1 className="text-sm sm:text-lg font-extrabold tracking-tight leading-tight">
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-lg font-extrabold tracking-tight leading-tight truncate">
                     월 검침 통합 관리 시스템
                   </h1>
                   <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-400">
@@ -3608,7 +3608,12 @@
                       : '산업(×1) · 일반(×720) · 지하수'}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 sm:gap-2 ml-1 sm:ml-3 pl-2 sm:pl-3 border-l border-slate-700 text-[11px] sm:text-sm whitespace-nowrap">
+                <button
+                  type="button"
+                  onClick={fetchLiveWx}
+                  title={liveWx && liveWx.time ? liveWx.time + ' 기준 (눌러서 새로고침)' : '날씨 새로고침'}
+                  className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-0.5 sm:ml-3 pl-2 sm:pl-3 border-l border-slate-700 text-[11px] sm:text-sm whitespace-nowrap"
+                >
                   {liveWx && liveWx.ok ? (
                     <>
                       <span>{wmoIcon(liveWx.code) || '🌡️'}</span>
@@ -3619,11 +3624,10 @@
                   ) : (
                     <span className="text-slate-400">{liveWx && liveWx.status === 'fail' ? '⚠ 날씨' : '…'}</span>
                   )}
-                  <button type="button" onClick={fetchLiveWx} title={liveWx && liveWx.time ? liveWx.time + ' 기준' : '날씨 새로고침'} className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px]">🔄</button>
-                </div>
-              </div>
+                  <span className="hidden sm:inline px-1.5 rounded bg-slate-800 text-[11px]">🔄</span>
+                </button>
 
-              <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 sm:gap-2 w-full sm:w-auto overflow-x-auto sm:overflow-visible no-scrollbar [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                {/* 동기화 코드: 모바일에서는 1번째 줄 끝에 붙어 2번째 줄 버튼 자리를 비켜 줌 */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -3634,36 +3638,39 @@
                     setSyncCodeDraft(cleaned);
                     showToastMsg(`동기화 코드 [${cleaned}]로 전환했습니다.`);
                   }}
-                  className="flex items-center bg-slate-800 border border-slate-700 rounded-lg px-1.5 sm:px-2 py-0.5 sm:py-1"
+                  className="flex items-center min-w-0 flex-1 sm:flex-none ml-0.5 sm:ml-1 bg-slate-800 border border-slate-700 rounded-lg px-1.5 sm:px-2 py-0.5 sm:py-1"
                 >
                   <span className="text-[11px] text-slate-400 mr-1.5 hidden md:inline">동기화코드</span>
                   <input
                     type="text"
                     value={syncCodeDraft}
                     onChange={(e) => setSyncCodeDraft(e.target.value)}
-                    className="bg-transparent text-xs sm:text-sm font-mono font-bold text-amber-300 w-20 sm:w-32 focus:outline-none"
+                    className="bg-transparent text-[11px] sm:text-sm font-mono font-bold text-amber-300 w-full min-w-0 sm:w-32 focus:outline-none"
                     placeholder="gumchim-2026"
                   />
                   {syncCodeDraft.trim() !== syncCode && (
                     <button
                       type="submit"
-                      className="ml-1 px-1.5 py-0.5 text-[10px] sm:text-[11px] bg-blue-600 hover:bg-blue-500 rounded font-bold"
+                      className="ml-1 shrink-0 px-1.5 py-0.5 text-[10px] sm:text-[11px] bg-blue-600 hover:bg-blue-500 rounded font-bold"
                     >
                       적용
                     </button>
                   )}
-                  <span className="ml-1 text-[10px] sm:text-[11px] px-1.5 py-0.5 rounded bg-slate-900/90 font-bold">
+                  <span className="ml-1 shrink-0 text-[10px] sm:text-[11px] px-1 sm:px-1.5 py-0.5 rounded bg-slate-900/90 font-bold">
                     {syncStatus === 'synced' ? (
-                      <span className="text-emerald-300">🟢 연동</span>
+                      <span className="text-emerald-300">🟢<span className="hidden sm:inline"> 연동</span></span>
                     ) : syncStatus === 'saving' || syncStatus === 'connecting' ? (
-                      <span className="text-sky-300">🔄 중</span>
+                      <span className="text-sky-300">🔄<span className="hidden sm:inline"> 중</span></span>
                     ) : syncStatus === 'offline' ? (
-                      <span className="text-white bg-red-600 px-1.5 py-0.5 rounded animate-pulse">🔴 끊김</span>
+                      <span className="text-white bg-red-600 px-0.5 sm:px-1.5 py-0.5 rounded animate-pulse">🔴<span className="hidden sm:inline"> 끊김</span></span>
                     ) : (
-                      <span className="text-amber-300">⚠ 미연동</span>
+                      <span className="text-amber-300">⚠<span className="hidden sm:inline"> 미연동</span></span>
                     )}
                   </span>
                 </form>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-2 w-full sm:w-auto [&>*]:shrink-0 [&>*]:whitespace-nowrap">
 
                 <button
                   type="button"
