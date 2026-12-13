@@ -988,17 +988,8 @@
     };
     const fmtAgoMin = (min) => {
       const t = Math.max(0, Math.floor(min));
-      if (t >= 1440) {
-        const d = Math.floor(t / 1440);
-        const h = Math.floor((t % 1440) / 60);
-        const m = t % 60;
-        return `${d}일${h ? ` ${h}시간` : ''}${m && d < 2 ? ` ${m}분` : ''}`;
-      }
-      if (t >= 60) {
-        const h = Math.floor(t / 60);
-        const m = t % 60;
-        return m ? `${h}시간 ${m}분` : `${h}시간`;
-      }
+      if (t >= 1440) return `${Math.floor(t / 1440)}일`;
+      if (t >= 60) return `${Math.floor(t / 60)}시간`;
       return `${t}분`;
     };
     // steps: [{id,label,nums:[13,14,15],cfg:{count,sec},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
