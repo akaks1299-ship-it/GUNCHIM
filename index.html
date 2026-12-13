@@ -2510,6 +2510,25 @@
           .finally(() => setMenuLoading(false));
       };
 
+      // ---- 🍱 식단표 모달: 열려 있는 동안 뒷배경 스크롤·터치 간섭 차단 ----------
+      //  모바일에서 모달 너머로 페이지가 스크롤되거나 탭이 새는 문제를 막는다.
+      useEffect(() => {
+        if (!showMenuModal) return undefined;
+        const prevOverflow = document.body.style.overflow;
+        const prevOverscroll = document.body.style.overscrollBehavior;
+        document.body.style.overflow = 'hidden';
+        document.body.style.overscrollBehavior = 'contain';
+        const onKey = (e) => {
+          if (e.key === 'Escape') setShowMenuModal(false);
+        };
+        document.addEventListener('keydown', onKey);
+        return () => {
+          document.body.style.overflow = prevOverflow;
+          document.body.style.overscrollBehavior = prevOverscroll;
+          document.removeEventListener('keydown', onKey);
+        };
+      }, [showMenuModal]);
+
       useEffect(() => {
         if (activeTab !== 'input') return;
         const rafId = requestAnimationFrame(() => {
@@ -5114,15 +5133,30 @@
             />
           )}
 
-          {/* 🍱 주간 식단표 모달 (로그인 없이 바로 확인) */}
-          {showMenuModal && (
-            <div
-              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
-              onClick={() => setShowMenuModal(false)}
-            >
+          {/* 🍱 주간 식단표 모달 (로그인 없이 바로 확인)
+              body 포털 + 최상위 레이어(z 80)로 띄워 헤더·탭·본문보다 항상 위에 덮이게 하고,
+              배경(어두운 영역) 터치는 모달만 닫고 뒤 화면으로 새지 않게 stopPropagation 한다. */}
+          {showMenuModal &&
+            ReactDOM.createPortal(
               <div
-                className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
+                className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 touch-none overscroll-none"
+                style={{ zIndex: 80 }}
+                role="dialog"
+                aria-modal="true"
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget) return;   // 카드 내부 터치는 무시
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setShowMenuModal(false);
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+              >
+              <div
+                className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden touch-auto"
                 onClick={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
               >
                 <div className="px-3 sm:px-5 py-2.5 sm:py-4 bg-slate-900 text-white flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -5144,7 +5178,7 @@
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-auto bg-slate-100 p-2 sm:p-4">
+                <div className="flex-1 overflow-auto overscroll-contain bg-slate-100 p-2 sm:p-4 touch-pan-y">
                   {menuImgErr ? (
                     <div className="text-center py-12 px-3">
                       <p className="text-sm font-bold text-rose-700">⚠️ 식단표 이미지를 불러오지 못했습니다.</p>
@@ -5174,8 +5208,9 @@
                   </p>
                 </div>
               </div>
-            </div>
-          )}
+              </div>,
+              document.body
+            )}
 
           {/* 백업/복원 모달 */}
           {showBackupModal && (
