@@ -459,7 +459,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 최적시간 접힘 1개/펼침 5개 · 정시(9·17·17:40·18시) 알림 · 소리 한 번 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 (12/14)';
+    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 정시 소리 기본 꺼짐 · 누른 최적시간 고정 · 완료표 온도 맨 위 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 (12/14)';
 
     function TestGate({ children }) {
       return (
@@ -1275,7 +1275,7 @@
     // ---- ⏰ 최적 시간 알람: 시간을 누르면 시작 5분 전에 소리·진동·알림 (이 기기·이 페이지가 열려 있을 때) ----
     const PLAN_ALARM_KEY = 'gumchim_plan_alarm_v1';
     const PLAN_ALARM_LEAD = 5 * 60000;
-    const planAlarm = { s0: 0, fireAt: 0, fired: true, audio: null };
+    const planAlarm = { s0: 0, fireAt: 0, fired: true, gaps: [], good: true, audio: null };
     (function planAlarmLoad() {
       try {
         const o = JSON.parse(localStorage.getItem(PLAN_ALARM_KEY) || 'null');
@@ -1283,11 +1283,13 @@
           planAlarm.s0 = o.s0;
           planAlarm.fireAt = o.fireAt;
           planAlarm.fired = Boolean(o.fired);
+          planAlarm.gaps = Array.isArray(o.gaps) ? o.gaps.filter((g) => Number.isFinite(g)) : [];
+          planAlarm.good = o.good !== false;
         }
       } catch (e) {}
     })();
     function planAlarmSave() {
-      try { localStorage.setItem(PLAN_ALARM_KEY, JSON.stringify({ s0: planAlarm.s0, fireAt: planAlarm.fireAt, fired: planAlarm.fired })); } catch (e) {}
+      try { localStorage.setItem(PLAN_ALARM_KEY, JSON.stringify({ s0: planAlarm.s0, fireAt: planAlarm.fireAt, fired: planAlarm.fired, gaps: planAlarm.gaps, good: planAlarm.good })); } catch (e) {}
     }
     function planAlarmPending() {
       return !planAlarm.fired && planAlarm.s0 > Date.now();
@@ -1373,7 +1375,7 @@
       } catch (e) {}
     }
     document.addEventListener('visibilitychange', planWakeSync);
-    function setPlanAlarm(s0) {
+    function setPlanAlarm(s0, gaps, good) {
       const now = Date.now();
       if (!(s0 > now)) return;
       planAudioCtx();   // 버튼을 누른 순간 소리 사용 허용(브라우저 정책)
@@ -1381,6 +1383,8 @@
         if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission();
       } catch (e) {}
       planAlarm.s0 = s0;
+      planAlarm.gaps = Array.isArray(gaps) ? gaps : [];
+      planAlarm.good = good !== false;
       planAlarm.fireAt = Math.max(now, s0 - PLAN_ALARM_LEAD);   // 5분이 안 남았으면 바로 울림
       planAlarm.fired = false;
       planAlarmSave();
@@ -1390,6 +1394,7 @@
     function clearPlanAlarm() {
       planAlarm.fired = true;
       planAlarm.s0 = 0;
+      planAlarm.gaps = [];
       planAlarmSave();
       planWakeSync();
       meterEmit();
@@ -1406,9 +1411,9 @@
     }, 1000);
 
     // ---- 🔔 정시 소리 알림: 매일 정해진 시각(한국시간)에 '딩동' 소리 (이 페이지가 열려 있을 때) ----
-    const DAILY_KEY = 'gumchim_daily_chime_v1';
+    const DAILY_KEY = 'gumchim_daily_chime_v2';
     const DAILY_TIMES = ['09:00', '17:00', '17:40', '18:00'];
-    const dailyChime = { on: { '09:00': true, '17:00': true, '17:40': true, '18:00': true }, last: {} };
+    const dailyChime = { on: { '09:00': false, '17:00': false, '17:40': false, '18:00': false }, last: {} };   // 기본은 모두 꺼짐: 켠 기기에서만 소리
     (function dailyLoad() {
       try {
         const o = JSON.parse(localStorage.getItem(DAILY_KEY) || 'null');
@@ -1526,18 +1531,22 @@
         : [];
       const remain = Math.max(0, Math.floor((targetMs - now) / 1000));
       const alarmOn = planAlarmPending();
-      const isSet = (t) => alarmOn && planAlarm.s0 === t;
-      const toggleAlarm = (t) => { if (isSet(t)) clearPlanAlarm(); else setPlanAlarm(t); };
+      const pinned = planAlarm.s0 > now;   // 누른 시간은 시작 시각까지 접힌 상태에 고정
+      const isSet = (t) => pinned && planAlarm.s0 === t;
+      const toggleAlarm = (c) => {
+        if (isSet(c.s0)) clearPlanAlarm();
+        else setPlanAlarm(c.s0, c.legs.slice(1).map((l) => l.gap), c.good);
+      };
       const numsTxt = (n) => n.join('→');
       const best = plans.length ? plans.reduce((a, b) => (b.score < a.score ? b : a)) : null;   // 가장 좋은 추천 1개
       const planRow = (c) => (
-        <div key={c.s0} onClick={() => toggleAlarm(c.s0)} className={`flex items-center gap-2 flex-wrap rounded-lg border px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500 ' : ''}${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
+        <div key={c.s0} onClick={() => toggleAlarm(c)} className={`flex items-center gap-2 flex-wrap rounded-lg border px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500 ' : ''}${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
           <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
           <span className="text-[11px] font-bold text-slate-500">
             시작 · {Math.round((c.s0 - now) / 1000) >= 0 ? `${fmtDur((c.s0 - now) / 1000)} 후` : '지남'}
           </span>
           <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
-            대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초
+            대기 {c.legs.slice(1).map((l) => l.gap).join('·') || '-'}초
           </span>
         </div>
       );
@@ -1563,6 +1572,11 @@
             <div className="mt-2">
               {notReady.length > 0 ? (
                 <div className="text-[11px] font-extrabold text-amber-700">{notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (⚙️ → 맞추기)</div>
+              ) : pinned ? (
+                <div className="space-y-1">
+                  {planRow({ s0: planAlarm.s0, good: planAlarm.good, legs: [{ gap: 0 }, ...planAlarm.gaps.map((gap) => ({ gap }))] })}
+                  <div className="text-[10px] font-bold text-slate-400 text-center">📌 고정됨 · 누르면 해제</div>
+                </div>
               ) : best ? (
                 planRow(best)
               ) : (
@@ -1670,7 +1684,7 @@
                     </div>
                   ) : (
                     matches.map((c) => (
-                      <div key={c.s0} onClick={() => toggleAlarm(c.s0)} className={`flex items-center gap-2 flex-wrap rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500' : ''}`}>
+                      <div key={c.s0} onClick={() => toggleAlarm(c)} className={`flex items-center gap-2 flex-wrap rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500' : ''}`}>
                         <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
                         <span className="text-[11px] font-bold text-slate-500">시작 · {fmtDur(Math.max(0, (c.s0 - now) / 1000))} 후</span>
                         <span className="ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
@@ -4389,6 +4403,63 @@
                     </div>
 
                     <div className="p-3 sm:p-6 overflow-x-auto bg-slate-50/60">
+                      {(() => {
+                        const doneTemp = workspace.tempByDate?.[savedDayMetrics.ymd] ? normTemp(workspace.tempByDate[savedDayMetrics.ymd]) : null;
+                        const doneHas = doneTemp ? tempHasData(doneTemp) : false;
+                        const doneHasWx = tempHasWeather(doneTemp);
+                        if (!doneHas) {
+                          return (
+                            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-rose-300 bg-rose-50/50 px-3 py-2.5">
+                              <span className="text-xs sm:text-sm font-bold text-rose-800">🌡️ 변압기 온도 미입력</span>
+                              <button
+                                type="button"
+                                onClick={() => { setTempYmd(savedDayMetrics.ymd); setActiveTab('temp'); }}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold"
+                              >
+                                입력하러 가기
+                              </button>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="mb-3">
+                            <table style={{ userSelect: 'text', WebkitUserSelect: 'text' }} className="w-full border-collapse bg-white shadow-sm text-sm sm:text-lg select-text">
+                              <thead>
+                                <tr className="bg-rose-700 text-white font-extrabold">
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 시간</th>
+                                  {TEMP_TRAFOS.map((tr) => (
+                                    <th key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{tr.label}</th>
+                                  ))}
+                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-sky-700">실외(℃)</th>
+                                  {doneHasWx && (
+                                    <>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">날씨</th>
+                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">강우(mm)</th>
+                                    </>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody className="font-mono font-bold">
+                                {TEMP_SLOTS.map((h, i) => (
+                                  <tr key={h}>
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{h}시</td>
+                                    {TEMP_TRAFOS.map((tr) => (
+                                      <td key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
+                                    ))}
+                                    <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-sky-50 text-sky-900">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
+                                    {doneHasWx && (
+                                      <>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center font-sans bg-amber-50 text-amber-900 whitespace-nowrap">{doneTemp.wx[i] ? `${wxIcon(doneTemp.wx[i])} ${doneTemp.wx[i]}` : '-'}</td>
+                                        <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-amber-50 text-amber-900">{isValidNum(doneTemp.rain[i]) ? doneTemp.rain[i] : '-'}</td>
+                                      </>
+                                    )}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })()}
                       <table style={{ userSelect: 'text', WebkitUserSelect: 'text', WebkitTouchCallout: 'default' }} className="w-full border-collapse bg-white shadow-sm rounded-xl text-sm sm:text-lg select-text">
                         <thead>
                           <tr className="bg-slate-900 text-white font-extrabold">
@@ -4514,63 +4585,6 @@
                         </tbody>
                       </table>
 
-                      {(() => {
-                        const doneTemp = workspace.tempByDate?.[savedDayMetrics.ymd] ? normTemp(workspace.tempByDate[savedDayMetrics.ymd]) : null;
-                        const doneHas = doneTemp ? tempHasData(doneTemp) : false;
-                        const doneHasWx = tempHasWeather(doneTemp);
-                        if (!doneHas) {
-                          return (
-                            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-rose-300 bg-rose-50/50 px-3 py-2.5">
-                              <span className="text-xs sm:text-sm font-bold text-rose-800">🌡️ 변압기 온도 미입력</span>
-                              <button
-                                type="button"
-                                onClick={() => { setTempYmd(savedDayMetrics.ymd); setActiveTab('temp'); }}
-                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold"
-                              >
-                                입력하러 가기
-                              </button>
-                            </div>
-                          );
-                        }
-                        return (
-                          <div className="mt-3">
-                            <table style={{ userSelect: 'text', WebkitUserSelect: 'text' }} className="w-full border-collapse bg-white shadow-sm text-sm sm:text-lg select-text">
-                              <thead>
-                                <tr className="bg-rose-700 text-white font-extrabold">
-                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">🌡️ 시간</th>
-                                  {TEMP_TRAFOS.map((tr) => (
-                                    <th key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap">{tr.label}</th>
-                                  ))}
-                                  <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-sky-700">실외(℃)</th>
-                                  {doneHasWx && (
-                                    <>
-                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">날씨</th>
-                                      <th className="border border-slate-300 px-3 py-2.5 text-center whitespace-nowrap bg-amber-600">강우(mm)</th>
-                                    </>
-                                  )}
-                                </tr>
-                              </thead>
-                              <tbody className="font-mono font-bold">
-                                {TEMP_SLOTS.map((h, i) => (
-                                  <tr key={h}>
-                                    <td className="border border-slate-300 px-3 py-2.5 text-center font-sans font-extrabold bg-slate-100">{h}시</td>
-                                    {TEMP_TRAFOS.map((tr) => (
-                                      <td key={tr.key} className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl">{isValidNum(doneTemp[tr.key][i]) ? doneTemp[tr.key][i] : '-'}</td>
-                                    ))}
-                                    <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-sky-50 text-sky-900">{isValidNum(doneTemp.out[i]) ? doneTemp.out[i] : '-'}</td>
-                                    {doneHasWx && (
-                                      <>
-                                        <td className="border border-slate-300 px-3 py-2.5 text-center font-sans bg-amber-50 text-amber-900 whitespace-nowrap">{doneTemp.wx[i] ? `${wxIcon(doneTemp.wx[i])} ${doneTemp.wx[i]}` : '-'}</td>
-                                        <td className="border border-slate-300 px-3 py-2.5 text-center text-base sm:text-xl bg-amber-50 text-amber-900">{isValidNum(doneTemp.rain[i]) ? doneTemp.rain[i] : '-'}</td>
-                                      </>
-                                    )}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        );
-                      })()}
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
                         <div>
