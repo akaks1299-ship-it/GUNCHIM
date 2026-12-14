@@ -694,10 +694,13 @@
 
     // =========================================================================
     // 4-1. 계량기 화면 번호 시계 (번호가 일정 간격으로 돌아가므로 한 번 맞추면 계속 계산)
-    //      설정(몇 초마다 / 몇 번까지)과 맞춘 값은 이 기기 브라우저에만 저장됩니다.
+    //      설정(몇 초마다 / 몇 번까지 / 바퀴 끝 공백)과 맞춘 값은 이 기기 브라우저에만 저장됩니다.
     // =========================================================================
     const METER_CLOCK_KEY = 'gumchim_meter_clock_v2';
-    const METER_DEFAULTS = { ind: { count: 18, sec: 5 }, gen: { count: 24, sec: 5 }, ev: { count: 24, sec: 5, needsSetup: true } };
+    // gap: 한 바퀴 마지막 번호가 끝난 뒤 1번으로 돌아가기 전까지 번호가 안 뜨는 추가 공백(초).
+    //      일반용은 소등 1초 + 888 전체 점등 1초 = 2초가 끼어 있음 (22번 × 6초 + 2초 = 134초 한 바퀴)
+    const METER_GAP_MAX = 60;
+    const METER_DEFAULTS = { ind: { count: 18, sec: 5, gap: 0 }, gen: { count: 22, sec: 6, gap: 2 }, ev: { count: 24, sec: 5, gap: 0, needsSetup: true } };
     // base: Firebase 주소(연동 설정이 있을 때) / status: local · pending · shared · denied · error
     const meterMem = { loaded: false, sync: {}, cfg: {}, base: '', status: 'local', pulling: false, lastPull: 0, dirtyAt: 0 };
 
@@ -724,7 +727,28 @@
       const c = meterMem.cfg[id] || {};
       const count = Number.isInteger(c.count) && c.count >= 2 && c.count <= 99 ? c.count : d.count;
       const sec = Number.isFinite(c.sec) && c.sec >= 0.5 && c.sec <= 120 ? c.sec : d.sec;
-      return { count, sec, configured: !d.needsSetup || Boolean(meterMem.cfg[id]) };
+      // 예전에 저장된 설정에는 gap이 없으므로(undefined) 그때는 기본값으로 (일반용 2초)
+      const gapRaw = Number(c.gap);
+      const gap = Number.isFinite(gapRaw) && gapRaw >= 0 && gapRaw <= METER_GAP_MAX ? gapRaw : (d.gap || 0);
+      return { count, sec, gap, configured: !d.needsSetup || Boolean(meterMem.cfg[id]) };
+    }
+    // 한 바퀴 길이 = 번호 구간(개수 × 간격) + 바퀴 끝 공백
+    function meterTiming(cfg) {
+      const stepMs = cfg.sec * 1000;
+      const gapMs = Math.max(0, Number(cfg.gap) || 0) * 1000;
+      return { stepMs, gapMs, activeMs: cfg.count * stepMs, cycleMs: cfg.count * stepMs + gapMs };
+    }
+    // sync.t에 sync.num번이 막 시작된 것으로 보고, 그 번호의 시작 자리부터 지난 시간을 한 바퀴로 나눈 나머지(posMs)로
+    // 지금 떠 있는 번호를 구함. posMs가 마지막 번호 구간 뒤(activeMs 이상)면 '바퀴 끝 공백' 구간.
+    function meterPosAt(cfg, sync, atMs) {
+      const t = meterTiming(cfg);
+      const elapsed = Math.max(0, atMs - sync.t);
+      const posMs = ((((sync.num - 1) * t.stepMs + elapsed) % t.cycleMs) + t.cycleMs) % t.cycleMs;
+      if (posMs >= t.activeMs) {
+        return { ...t, posMs, num: null, inGap: true, inStepMs: 0, gapRemMs: t.cycleMs - posMs };
+      }
+      const num = Math.floor(posMs / t.stepMs) + 1;
+      return { ...t, posMs, num, inGap: false, inStepMs: posMs - (num - 1) * t.stepMs, gapRemMs: 0 };
     }
     function getMeterSync(id) {
       meterLoad();
@@ -738,7 +762,7 @@
       if (!meterMem.base) return;
       const cfg = getMeterCfg(id);
       const sync = getMeterSync(id);
-      const body = { count: cfg.count, sec: cfg.sec };
+      const body = { count: cfg.count, sec: cfg.sec, gap: cfg.gap };             // 바퀴 끝 공백도 함께 공유
       if (sync) { body.num = sync.num; body.t = sync.t; }
       try {
         const res = await rtdbFetch(`${meterMem.base}/${id}.json`, {
@@ -772,7 +796,9 @@
         ['ind', 'gen', 'ev'].forEach((id) => {
           const r = doc && doc[id];
           if (r && Number.isInteger(r.count) && Number.isFinite(r.sec)) {
-            meterMem.cfg[id] = { count: r.count, sec: r.sec };
+            const rGap = Number(r.gap);
+            const gap = Number.isFinite(rGap) && rGap >= 0 && rGap <= METER_GAP_MAX ? rGap : (METER_DEFAULTS[id].gap || 0);
+            meterMem.cfg[id] = { count: r.count, sec: r.sec, gap };
             if (Number.isFinite(r.num) && Number.isFinite(r.t) && r.num >= 1 && r.num <= r.count) {
               meterMem.sync[id] = { num: r.num, t: r.t };
             } else {
@@ -822,6 +848,7 @@
       const prev = getMeterCfg(id);
       meterMem.cfg[id] = cfg;
       // 간격이나 개수가 바뀌면 기존에 맞춘 값은 쓸 수 없으니 지움
+      // (바퀴 끝 공백만 바뀐 경우는 '그 번호가 뜬 시각'이 그대로라 맞춘 값을 그대로 씀)
       if (prev.count !== cfg.count || prev.sec !== cfg.sec) delete meterMem.sync[id];
       meterMem.dirtyAt = Date.now();
       meterSaveLocal();
@@ -880,8 +907,8 @@
       const seen = Date.now() - meterAutoMem.lat * 1000;   // 그 번호를 보고 있던 시각(추정)
       const sync = getMeterSync(id);
       if (sync && seen >= sync.t) {
-        const steps = Math.floor((seen - sync.t) / (cfg.sec * 1000));
-        if (((sync.num - 1 + steps) % cfg.count) + 1 === t) return;   // 이미 그 번호 → 유지
+        const pos = meterPosAt(cfg, sync, seen);   // 바퀴 끝 공백까지 반영한 위치
+        if (!pos.inGap && pos.num === t) return;   // 이미 그 번호 → 유지
       }
       setMeterSync(id, { num: t, t: seen });
       meterAutoMem.note[id] = { num: t, at: Date.now() };
@@ -902,28 +929,27 @@
       }, []);
       const cfg = getMeterCfg(id);
       const sync = getMeterSync(id);
-      const stepMs = cfg.sec * 1000;
+      const timing = meterTiming(cfg);
       let cur = null;
       if (cfg.configured && sync && sync.num >= 1 && sync.num <= cfg.count) {
-        const elapsed = Math.max(0, Date.now() - sync.t);
-        const steps = Math.floor(elapsed / stepMs);
-        cur = { num: ((sync.num - 1 + steps) % cfg.count) + 1, inStepMs: elapsed - steps * stepMs };
+        cur = meterPosAt(cfg, sync, Date.now());
       }
-      return { cfg, sync, cur, stepMs, status: meterMem.status };
+      return { cfg, sync, cur, stepMs: timing.stepMs, cycleMs: timing.cycleMs, status: meterMem.status };
     }
 
     // 입력 칸 제목 옆에 붙는 남은 시간 표시
     function MeterChip({ id, target }) {
-      const { cfg, cur, stepMs } = useMeterClock(id);
+      const { cfg, cur, stepMs, cycleMs } = useMeterClock(id);
       if (!cfg.configured) return <span className="text-[11px] font-bold text-rose-500">설정 필요</span>;
       if (!cur) return <span className="text-[11px] font-bold text-slate-400">맞추기 전</span>;
       const t = Number(target);
       if (!(t >= 1 && t <= cfg.count)) return <span className="text-[11px] font-bold text-slate-400">범위 밖</span>;
-      const delta = (t - cur.num + cfg.count) % cfg.count;
-      if (delta === 0) {
+      if (!cur.inGap && cur.num === t) {
         return <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-xs font-extrabold animate-pulse">지금!</span>;
       }
-      const sec = Math.ceil((delta * stepMs - cur.inStepMs) / 1000);
+      // 목표 번호의 시작 자리까지 남은 시간 (바퀴 끝 공백 구간이면 그만큼 더 기다림)
+      const waitMs = ((((t - 1) * stepMs - cur.posMs) % cycleMs) + cycleMs) % cycleMs;
+      const sec = Math.ceil(waitMs / 1000);
       return (
         <span className={`px-2 py-0.5 rounded-full text-xs font-extrabold font-mono ${sec <= 5 ? 'bg-amber-300 text-amber-900' : 'bg-amber-100 text-amber-800'}`}>
           {sec}초 후
@@ -959,12 +985,23 @@
       if (t >= 60) return `${Math.floor(t / 60)}시간`;
       return `${t}분`;
     };
-    // steps: [{id,label,nums:[13,14,15],cfg:{count,sec},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
+    // steps: [{id,label,nums:[13,14,15],cfg:{count,sec,gap},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
     function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
       const info = steps.map((st) => {
         const stepMs = st.cfg.sec * 1000;
-        const off = ((st.nums[0] - st.sync.num + st.cfg.count) % st.cfg.count) * stepMs;
-        return { ...st, stepMs, cycle: stepMs * st.cfg.count, first: st.sync.t + off, dur: st.nums.length * stepMs };
+        const cycle = stepMs * st.cfg.count + Math.max(0, Number(st.cfg.gap) || 0) * 1000;   // 바퀴 끝 공백 포함
+        const offOf = (n) => ((n - st.sync.num + st.cfg.count) % st.cfg.count) * stepMs;
+        const off = offOf(st.nums[0]);
+        let dur = st.nums.length * stepMs;
+        let laps = 0;
+        let last = off;
+        for (let i = 1; i < st.nums.length; i++) {
+          const o = offOf(st.nums[i]);
+          if (o <= last) laps += 1;   // 번호가 끝을 넘어 1번으로 돌아간 경우
+          last = o;
+        }
+        if (laps > 0) dur = last + laps * cycle - off + stepMs;
+        return { ...st, stepMs, cycle, first: st.sync.t + off, dur };
       });
       const nextStart = (k, t) => {
         const f = info[k].first;
@@ -1155,6 +1192,7 @@
       const [showCfg, setShowCfg] = useState(() => !getMeterCfg(id).configured);
       const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
       const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
+      const [gapIn, setGapIn] = useState(() => String(getMeterCfg(id).gap));
       const [cfgErr, setCfgErr] = useState('');
       const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
       const autoCfg = getMeterAuto();
@@ -1183,15 +1221,18 @@
       const toggleCfg = () => {
         setSecIn(String(cfg.sec));
         setCountIn(String(cfg.count));
+        setGapIn(String(cfg.gap));
         setCfgErr('');
         setShowCfg((v) => !v);
       };
       const applyCfg = () => {
         const sec = Number(secIn);
         const count = Number(countIn);
+        const gap = gapIn.trim() === '' ? 0 : Number(gapIn);
         if (!(sec >= 0.5 && sec <= 120)) { setCfgErr('초는 0.5~120 사이로 입력하세요.'); return; }
         if (!(Number.isInteger(count) && count >= 2 && count <= 99)) { setCfgErr('번호 개수는 2~99 사이 정수로 입력하세요.'); return; }
-        setMeterCfg(id, { count, sec });
+        if (!(Number.isFinite(gap) && gap >= 0 && gap <= METER_GAP_MAX)) { setCfgErr(`바퀴 끝 공백은 0~${METER_GAP_MAX}초 사이로 입력하세요.`); return; }
+        setMeterCfg(id, { count, sec, gap });
         setShowCfg(false);
       };
       const agoMin = sync ? Math.floor((Date.now() - sync.t) / 60000) : 0;
@@ -1200,8 +1241,13 @@
         <div className="mb-3 rounded-xl bg-slate-50 border border-slate-200 p-2">
           <div className="flex items-center gap-2">
             <div className="text-xs font-extrabold text-slate-600 shrink-0">
-              지금 <span className="font-mono text-xl text-blue-700">{cur ? cur.num : '-'}</span>번
+              지금 <span className={`font-mono text-xl ${cur && cur.inGap ? 'text-amber-700' : 'text-blue-700'}`}>{cur ? (cur.inGap ? '공백' : cur.num) : '-'}</span>{cur && !cur.inGap ? '번' : ''}
             </div>
+            {cur && cur.inGap && (
+              <span className="text-[11px] font-extrabold text-amber-700 shrink-0">
+                1번까지 {Math.ceil(cur.gapRemMs / 1000)}초
+              </span>
+            )}
             <button
               type="button"
               onClick={toggleCfg}
@@ -1212,7 +1258,7 @@
             </button>
           </div>
           <div className="mt-1 text-[11px] font-bold text-slate-400">
-            {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${sync ? ` · 맞춘 지 ${fmtAgoMin(agoMin)} 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지 도는지 먼저 설정하고 [적용]을 눌러주세요.'}
+            {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${cfg.gap > 0 ? ` · 끝 공백 ${cfg.gap}초` : ''}${sync ? ` · 맞춘 지 ${fmtAgoMin(agoMin)} 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지·끝 공백을 먼저 설정하고 [적용]을 눌러주세요.'}
             {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
           </div>
           {autoNote && Date.now() - autoNote.at < 8000 && (
@@ -1259,6 +1305,20 @@
                 className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
               />
               <span>번까지</span>
+              <span className="text-slate-400">·</span>
+              <span>끝 공백</span>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                max={METER_GAP_MAX}
+                value={gapIn}
+                onChange={(e) => setGapIn(e.target.value)}
+                onKeyDown={noEnter}
+                title="마지막 번호 뒤 1번으로 돌아가기 전 번호가 안 뜨는 시간(초)"
+                className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
+              />
+              <span>초</span>
               <button
                 type="button"
                 onClick={applyCfg}
@@ -1267,7 +1327,10 @@
                 적용
               </button>
               {cfgErr && <span className="text-rose-600">{cfgErr}</span>}
-              <div className="w-full text-[11px] font-medium text-slate-400">설정을 바꾸면 다시 맞춰야 해요.</div>
+              <div className="w-full text-[11px] font-medium text-slate-400">
+                끝 공백 = 마지막 번호가 끝난 뒤 1번으로 돌아가기 전 번호가 안 뜨는 시간(소등·888 전체 점등 등, 0~{METER_GAP_MAX}초).
+                번호 간격·개수를 바꾸면 다시 맞춰야 해요.
+              </div>
               <div className="w-full flex items-center gap-2 flex-wrap pt-2 mt-1 border-t border-slate-200">
                 <button
                   type="button"
