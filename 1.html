@@ -1218,7 +1218,7 @@
                             <div className="mt-0.5 text-[11px] font-mono font-bold text-slate-700 tabular-nums">
                               {c.legs.map((l, i) => (
                                 <div key={l.id}>
-                                  {i > 0 && <span className="font-sans text-emerald-700">🚶 {l.gap}초 대기</span>}
+                                  {i > 0 && <span className="font-sans text-emerald-700 mr-1.5">🚶 {l.gap}초 대기</span>}
                                   <span className="font-sans">{l.label}</span> {numsTxt(l.nums)}번 · {fmtHMS(l.start)} ~ {fmtHMS(l.end)}
                                 </div>
                               ))}
