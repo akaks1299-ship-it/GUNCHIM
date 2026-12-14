@@ -459,7 +459,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '헤더·검색버튼 정리 · 지연기록 복구 (12/14)';
+    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 (12/14)';
 
     function TestGate({ children }) {
       return (
@@ -1146,7 +1146,7 @@
       const t = Number(target);
       if (!(t >= 1 && t <= cfg.count)) return <span className="text-[11px] font-bold text-slate-400">범위 밖</span>;
       if (!cur.inGap && cur.num === t) {
-        return <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-xs font-extrabold animate-pulse">지금!</span>;
+        return <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-xs font-extrabold animate-pulse font-mono">{Math.max(0, Math.ceil((stepMs - cur.inStepMs) / 1000))}초</span>;
       }
       // 목표 번호의 시작 자리까지 남은 시간 (바퀴 끝 공백 구간이면 그만큼 더 기다림)
       const waitMs = ((((t - 1) * stepMs - cur.posMs) % cycleMs) + cycleMs) % cycleMs;
@@ -1257,10 +1257,11 @@
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
     const PLAN_KEY = 'gumchim_meter_plan_v1';
     function loadPlanPref() {
-      const d = { target: '17:00', min: 3, max: 10, flip: false, open: true };
+      const d = { target: '17:00', targetLast: '07:00', min: 3, max: 10, flip: false, open: true };
       try {
         const o = JSON.parse(localStorage.getItem(PLAN_KEY) || '{}');
         if (/^\d{2}:\d{2}$/.test(o.target || '')) d.target = o.target;
+        if (/^\d{2}:\d{2}$/.test(o.targetLast || '')) d.targetLast = o.targetLast;
         if (Number.isFinite(o.min) && o.min >= 0 && o.min <= 60) d.min = o.min;
         if (Number.isFinite(o.max) && o.max >= d.min && o.max <= 60) d.max = o.max;
         if (typeof o.flip === 'boolean') d.flip = o.flip;
@@ -1268,10 +1269,16 @@
       } catch (e) {}
       return d;
     }
-    function MeterTimingPlanner({ ind, gen }) {
+    function MeterTimingPlanner({ ind, gen, isLastDay }) {
       const [, setTick] = useState(0);
       const [pref, setPref] = useState(loadPlanPref);
       const [showSearch, setShowSearch] = useState(false);
+      const [minIn, setMinIn] = useState(() => String(pref.min));
+      const [maxIn, setMaxIn] = useState(() => String(pref.max));
+      useEffect(() => {
+        if (Number(minIn) !== pref.min) setMinIn(String(pref.min));
+        if (Number(maxIn) !== pref.max) setMaxIn(String(pref.max));
+      }, [pref.min, pref.max]);
       useEffect(() => {
         const bump = () => setTick((n) => n + 1);
         window.addEventListener('meterclock-change', bump);
@@ -1292,6 +1299,21 @@
           return next;
         });
       };
+      // 이동 시간(최소~최대초): 자유롭게 지우고 다시 입력 가능. 최소가 최대보다 커지면 최대도 같이 올림(반대도 동일)
+      const commitMin = (raw) => {
+        setMinIn(raw);
+        if (raw === '') return;
+        const v = Number(raw);
+        if (!Number.isFinite(v) || v < 0 || v > 60) return;
+        savePref(v > pref.max ? { min: v, max: v } : { min: v });
+      };
+      const commitMax = (raw) => {
+        setMaxIn(raw);
+        if (raw === '') return;
+        const v = Number(raw);
+        if (!Number.isFinite(v) || v < 0 || v > 60) return;
+        savePref(v < pref.min ? { min: v, max: v } : { max: v });
+      };
       const now = Date.now();
       const base = [
         { id: 'ind', label: '산업용', nums: ind },
@@ -1300,7 +1322,12 @@
       const ordered = (pref.flip ? [base[1], base[0]] : base).map((b) => ({ ...b, cfg: getMeterCfg(b.id), sync: getMeterSync(b.id) }));
       const notReady = ordered.filter((st) => !st.cfg.configured || !st.sync);
       const ymd = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
-      const targetMs = Date.parse(`${ymd}T${pref.target}:00+09:00`);
+      // 말일은 검침 시각이 따로(기본 07:00). 오늘 07:05가 지났고 업무일이 아직 말일이면(오전 9시 이후) 다음날 아침 시각으로 잡음
+      const targetStr = isLastDay ? pref.targetLast : pref.target;
+      let targetMs = Date.parse(`${ymd}T${targetStr}:00+09:00`);
+      if (isLastDay && Number.isFinite(targetMs) && now >= targetMs + 5 * 60000 && new Date(now + 9 * 3600000).getUTCHours() >= 9) {
+        targetMs += 24 * 3600000;
+      }
       const useTarget = Number.isFinite(targetMs) && now < targetMs + 5 * 60000;
       const baseMs = useTarget ? targetMs : now;
       let plans = [];
@@ -1322,7 +1349,7 @@
             <div className="font-mono text-2xl sm:text-3xl font-extrabold text-slate-900 tabular-nums">{fmtHMS(now)}</div>
             {Number.isFinite(targetMs) && targetMs > now && (
               <div className="text-xs font-bold text-slate-500">
-                {pref.target} 까지 <span className="font-mono text-slate-800">{fmtDur(remain)}</span>
+                {targetStr} 까지 <span className="font-mono text-slate-800">{fmtDur(remain)}</span>
               </div>
             )}
             <button
@@ -1337,15 +1364,14 @@
             <div className="mt-3 pt-3 border-t border-slate-200 space-y-2.5">
               <div className="space-y-2 text-xs font-bold text-slate-700">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span>검침 시각</span>
+                  <span>{isLastDay ? '말일 검침 시각' : '검침 시각'}</span>
                   <input
                     type="time"
-                    value={pref.target}
-                    onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) savePref({ target: e.target.value }); }}
+                    value={targetStr}
+                    onChange={(e) => { if (/^\d{2}:\d{2}$/.test(e.target.value)) savePref(isLastDay ? { targetLast: e.target.value } : { target: e.target.value }); }}
                     onKeyDown={noEnter}
                     className="px-2 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold"
                   />
-                  <span className="text-slate-400">· 계량기 사이 이동</span>
                   <button
                     type="button"
                     onClick={() => setShowSearch((v) => !v)}
@@ -1359,15 +1385,15 @@
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
-                    type="number" min="0" max="60" value={pref.min}
-                    onChange={(e) => { const v = Number(e.target.value); if (e.target.value !== '' && v >= 0 && v <= pref.max) savePref({ min: v }); }}
+                    type="number" inputMode="decimal" step="any" min="0" max="60" value={minIn}
+                    onChange={(e) => commitMin(e.target.value)}
                     onKeyDown={noEnter}
                     className="w-12 px-1.5 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
                   />
                   <span>~</span>
                   <input
-                    type="number" min="0" max="60" value={pref.max}
-                    onChange={(e) => { const v = Number(e.target.value); if (e.target.value !== '' && v >= pref.min && v <= 60) savePref({ max: v }); }}
+                    type="number" inputMode="decimal" step="any" min="0" max="60" value={maxIn}
+                    onChange={(e) => commitMax(e.target.value)}
                     onKeyDown={noEnter}
                     className="w-12 px-1.5 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
                   />
@@ -1386,7 +1412,7 @@
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-extrabold text-blue-900">🔍 조건에 맞는 시작 시각</span>
                     <span className="text-[11px] font-bold text-blue-700">
-                      이동 {pref.min}~{pref.max}초에 딱 맞는 때만 · {useTarget ? `${pref.target} −10분 ~ +120분` : '지금부터 2시간'}
+                      이동 {pref.min}~{pref.max}초에 딱 맞는 때만 · {useTarget ? `${targetStr} −10분 ~ +120분` : '지금부터 2시간'}
                     </span>
                     {matches.length > 0 && (
                       <span className="text-[11px] font-extrabold text-blue-800">{matches.length === 12 ? '가까운 12개' : `${matches.length}개`}</span>
@@ -1441,7 +1467,7 @@
               ) : (
                 <div className="space-y-2">
                   <div className="text-[11px] font-bold text-slate-500">
-                    {useTarget ? `${pref.target} 전후 추천 시작 시각` : '지금 기준 추천 시작 시각'} (시작 = 첫 계량기에서 첫 번호가 뜨는 순간)
+                    {useTarget ? `${targetStr} 전후 추천 시작 시각` : '지금 기준 추천 시작 시각'} (시작 = 첫 계량기에서 첫 번호가 뜨는 순간)
                   </div>
                   {plans.map((c) => (
                     <div key={c.s0} className={`rounded-xl border px-3 py-2 ${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
@@ -1518,6 +1544,11 @@
         setCfgErr('');
         setShowCfg((v) => !v);
       };
+      // 실제 계량기 화면과 웹 번호가 어긋날 때 1초씩 보정: +1 = 웹 시계를 1초 앞으로, −1 = 1초 뒤로
+      const nudge = (secDelta) => {
+        if (!sync) return;
+        setMeterSync(id, { num: sync.num, t: sync.t - secDelta * 1000 });
+      };
       const applyCfg = () => {
         const sec = Number(secIn);
         const count = Number(countIn);
@@ -1540,6 +1571,26 @@
               <span className="text-[11px] font-extrabold text-amber-700 shrink-0">
                 1번까지 {Math.ceil(cur.gapRemMs / 1000)}초
               </span>
+            )}
+            {showCfg && sync && cfg.configured && (
+              <div className="flex items-center gap-1 shrink-0" title="계량기 실제 화면보다 웹 번호가 늦으면 +1, 빠르면 −1">
+                <button
+                  type="button"
+                  onClick={() => nudge(-1)}
+                  className="w-9 h-8 rounded-lg bg-white border border-slate-300 text-sm font-extrabold text-slate-700 active:scale-95"
+                  aria-label="웹 시계 1초 늦추기"
+                >
+                  −1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudge(1)}
+                  className="w-9 h-8 rounded-lg bg-white border border-slate-300 text-sm font-extrabold text-slate-700 active:scale-95"
+                  aria-label="웹 시계 1초 앞당기기"
+                >
+                  +1
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -2540,6 +2591,7 @@
       }, [snapshots, syncCode]);
 
       const [activeTab, setActiveTab] = useState('input');
+      const swipeRef = useRef(null);
       const [sheetSubView, setSheetSubView] = useState('electric4');
       const initialView = useMemo(() => getDefaultViewDate(workspace, initialKst), []);
       const [selectedYm, setSelectedYm] = useState(initialView.ym);
@@ -2588,7 +2640,7 @@
         const v = Date.now();
         setMenuVer(v);
         setMenuImgErr(false);
-        setMenuZoom(false);
+        setMenuZoom(typeof window !== 'undefined' && window.innerWidth < 640);   // 모바일은 확대로 시작, 컴퓨터는 원래 크기
         setShowMenuModal(true);
         setMenuLoading(true);
         fetch('./menu-meta.json?v=' + v, { cache: 'no-store' })
@@ -3652,6 +3704,40 @@
         }
       };
 
+      // ---- 👉 스와이프로 메뉴 이동: 오른쪽으로 밀면 다음 메뉴, 왼쪽으로 밀면 이전 메뉴 ----
+      //  입력칸·가로 스크롤 영역(표 등)에서 시작한 드래그는 무시한다.
+      const TAB_ORDER = ['input', 'temp', 'sheet', 'monthend'];
+      const swipeStart = (e) => {
+        const t = e.touches && e.touches[0];
+        if (!t || (e.touches && e.touches.length > 1)) { swipeRef.current = null; return; }
+        let el = e.target;
+        let blocked = false;
+        while (el && el !== e.currentTarget && el.nodeType === 1) {
+          const tag = el.tagName;
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'CANVAS' || el.hasAttribute('data-noswipe')) { blocked = true; break; }
+          if (el.scrollWidth > el.clientWidth + 4) {
+            const ox = getComputedStyle(el).overflowX;
+            if (ox === 'auto' || ox === 'scroll') { blocked = true; break; }
+          }
+          el = el.parentElement;
+        }
+        swipeRef.current = blocked ? null : { x: t.clientX, y: t.clientY };
+      };
+      const swipeEnd = (e) => {
+        const st = swipeRef.current;
+        swipeRef.current = null;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!st || !t) return;
+        const dx = t.clientX - st.x;
+        const dy = t.clientY - st.y;
+        if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+        const i = TAB_ORDER.indexOf(activeTab);
+        const ni = dx > 0 ? i + 1 : i - 1;
+        if (i < 0 || ni < 0 || ni >= TAB_ORDER.length) return;
+        setActiveTab(TAB_ORDER[ni]);
+        window.scrollTo({ top: 0 });
+      };
+
       const daysInSelectedMonth = getDaysInMonth(selectedYm);
       const isLastDay = selectedDay === daysInSelectedMonth;
       const indNo = isLastDay ? ['4', '5', '6'] : ['13', '14', '15'];
@@ -3940,7 +4026,7 @@
             </div>
           )}
 
-          <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4">
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4" onTouchStart={swipeStart} onTouchEnd={swipeEnd}>
             {/* ============================================================== */}
             {/* TAB 1: 현장 검침 입력 & 수기 일지 작성용 고정 결과 표 */}
             {/* ============================================================== */}
@@ -4314,7 +4400,7 @@
                 {/* 현장 검침 입력 폼 */}
                 {!isResultLocked && (
                   <form noValidate onSubmit={handleSaveDailyReading} className="space-y-4">
-                    <MeterTimingPlanner ind={indNo.map(Number)} gen={genNo.map(Number)} />
+                    <MeterTimingPlanner ind={indNo.map(Number)} gen={genNo.map(Number)} isLastDay={isLastDay} />
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                       {/* 1) 산업용 전기 */}
                       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
