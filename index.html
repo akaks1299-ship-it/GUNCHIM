@@ -1700,6 +1700,8 @@
       );
     }
 
+    const METER_HOLD_MS = 3000; // ⚙️를 이만큼 꾹 눌러야 맞추기·설정이 열림 (실수로 눌러 바뀌는 것 방지)
+
     // 카드 제목 위: 지금 번호 + 맞추기 버튼 + 설정
     function MeterSyncBar({ id, defaultNum }) {
       const { cfg, sync, cur, status } = useMeterClock(id);
@@ -1707,6 +1709,13 @@
       const [showCfg, setShowCfg] = useState(() => !getMeterCfg(id).configured);
       const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
       const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
+      const [holdPct, setHoldPct] = useState(0);
+      const [holdHint, setHoldHint] = useState(false);
+      const holdRef = useRef(null);
+      const hintRef = useRef(null);
+      const openedAtRef = useRef(0);
+      const toggleRef = useRef(null);
+      useEffect(() => () => { clearInterval(holdRef.current); clearTimeout(hintRef.current); }, []);
       const [gapIn, setGapIn] = useState(() => String(getMeterCfg(id).gap));
       const [cfgErr, setCfgErr] = useState('');
       const [latIn, setLatIn] = useState(() => String(getMeterAuto().lat));
@@ -1740,6 +1749,38 @@
         setCfgErr('');
         setShowCfg((v) => !v);
       };
+      // ⚙️는 3초 동안 꾹 눌러야 열림. 열려 있을 때는 한 번 눌러서 닫음
+      toggleRef.current = toggleCfg;
+      const cancelHold = () => {
+        if (holdRef.current) { clearInterval(holdRef.current); holdRef.current = null; }
+        setHoldPct(0);
+      };
+      const startHold = () => {
+        if (showCfg || holdRef.current) return;
+        const t0 = Date.now();
+        holdRef.current = setInterval(() => {
+          const pct = Math.min(100, ((Date.now() - t0) / METER_HOLD_MS) * 100);
+          setHoldPct(pct);
+          if (pct >= 100) {
+            cancelHold();
+            openedAtRef.current = Date.now();
+            toggleRef.current();
+          }
+        }, 50);
+      };
+      const endHold = () => {
+        const wasHolding = Boolean(holdRef.current);
+        cancelHold();
+        if (wasHolding) {                     // 3초를 못 채우고 뗌 → 안내 문구
+          setHoldHint(true);
+          clearTimeout(hintRef.current);
+          hintRef.current = setTimeout(() => setHoldHint(false), 2500);
+        }
+      };
+      const onGearClick = () => {
+        if (Date.now() - openedAtRef.current < 800) return;   // 3초 눌러 연 직후 손 뗄 때 바로 닫히는 것 방지
+        if (showCfg) toggleCfg();
+      };
       // 실제 계량기 화면과 웹 번호가 어긋날 때 1초씩 보정: +1 = 웹 시계를 1초 앞으로, −1 = 1초 뒤로
       const nudge = (secDelta) => {
         if (!sync) return;
@@ -1759,13 +1800,13 @@
 
       return (
         <div className="mb-3 rounded-xl bg-slate-50 border border-slate-200 p-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <div className="text-xs font-extrabold text-slate-600 shrink-0">
               지금 <span className={`font-mono text-xl ${cur && cur.inGap ? 'text-amber-700' : 'text-blue-700'}`}>{cur ? (cur.inGap ? '공백' : cur.num) : '-'}</span>{cur && !cur.inGap ? '번' : ''}
             </div>
-            {cur && cur.inGap && (
-              <span className="text-[11px] font-extrabold text-amber-700 shrink-0">
-                1번까지 {Math.ceil(cur.gapRemMs / 1000)}초
+            {cur && (
+              <span className={`text-[11px] font-extrabold shrink-0 px-2 py-0.5 rounded-full font-mono ${cur.inGap ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
+                {cur.inGap ? '1번' : '다음 번호'}까지 {Math.max(0, Math.ceil((cur.inGap ? cur.gapRemMs : cur.stepMs - cur.inStepMs) / 1000))}초
               </span>
             )}
             {showCfg && sync && cfg.configured && (
@@ -1790,13 +1831,21 @@
             )}
             <button
               type="button"
-              onClick={toggleCfg}
-              title="번호 맞추기 · 시계 설정"
-              className="ml-auto px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600 active:scale-95"
+              onPointerDown={startHold}
+              onPointerUp={endHold}
+              onPointerLeave={endHold}
+              onPointerCancel={endHold}
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={onGearClick}
+              title={showCfg ? '눌러서 닫기' : '3초 동안 꾹 눌러서 열기 (번호 맞추기 · 시계 설정)'}
+              style={{ WebkitTouchCallout: 'none', userSelect: 'none', touchAction: 'manipulation' }}
+              className="relative overflow-hidden select-none ml-auto px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600"
             >
-              ⚙️
+              {holdPct > 0 && <span className="absolute inset-y-0 left-0 bg-blue-200" style={{ width: `${holdPct}%` }} />}
+              <span className="relative">{showCfg ? '✕' : '⚙️'}</span>
             </button>
           </div>
+          {holdHint && <div className="mt-1 text-[11px] font-extrabold text-rose-500">⚙️를 3초 동안 꾹 눌러야 맞추기·설정이 열려요</div>}
           <div className="mt-1 text-[11px] font-bold text-slate-400">
             {cfg.configured ? `${cfg.count}번까지 · ${cfg.sec}초마다${cfg.gap > 0 ? ` · 끝 공백 ${cfg.gap}초` : ''}${sync ? ` · 맞춘 지 ${fmtAgoMin(agoMin)} 전` : ''}` : '⚙️에서 몇 초마다·몇 번까지·끝 공백을 먼저 설정하고 [적용]을 눌러주세요.'}
             {status === 'shared' ? ' · 🔗 모든 기기 공유' : status === 'pending' ? ' · 연결 중…' : status === 'local' ? ' · 이 기기에만 저장' : status === 'denied' ? ' · ⚠️ 공유 권한 없음(로그인·규칙 확인), 이 기기에만 저장' : ' · ⚠️ 공유 실패, 이 기기에만 저장'}
@@ -4065,7 +4114,7 @@
                 </form>
               </div>
 
-              {/* 모바일: 5개 버튼을 같은 너비·높이로 좌우 끝까지 균등 배치 / sm 이상: 한 줄 우측 정렬 */}
+              {/* 모바일: 버튼들을 같은 너비·높이로 좌우 끝까지 균등 배치 / sm 이상: 한 줄 우측 정렬 */}
               <div className="flex w-full items-stretch gap-1.5 sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 [&>*]:whitespace-nowrap">
 
                 <button
@@ -4075,18 +4124,6 @@
                 >
                   🔗 연동
                 </button>
-
-                {cloudCfg.mode === 'rtdb' && (
-                  <button
-                    type="button"
-                    onClick={() => fetchCloudWorkspace(false)}
-                    className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
-                    title="새로고침"
-                  >
-                    <span className="sm:hidden">🔄 새로</span>
-                    <span className="hidden sm:inline">🔄 새로고침</span>
-                  </button>
-                )}
 
                 <button
                   type="button"
