@@ -7,10 +7,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="월검침관리" />
   <meta name="theme-color" content="#0f172a" />
-  <title>월 검침 통합 관리 시스템</title>
+  <title>월 검침 통합 관리 시스템 [🧪 테스트]</title>
   <head>
 <meta charset="UTF-8">
-<title>검침 관리 시스템</title>
+<title>검침 관리 시스템 [🧪 테스트]</title>
 
 <!-- 주소창 아이콘 (파비콘) -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 14l4-4'/%3E%3Cpath d='M3.34 19a10 10 0 1 1 17.32 0'/%3E%3Ccircle cx='12' cy='14' r='2'/%3E%3C/svg%3E">
@@ -456,53 +456,20 @@
     // 4. 일일 사용량 & 누적 계산 엔진
     // =========================================================================
     // =========================================================================
-    // 테스트 페이지(1.html) 비밀번호 잠금
-    //  - 주소가 /1 또는 /1.html 일 때만 동작, 정식 페이지(index.html)에는 영향 없음
-    //  - 비밀번호를 맞추면 이 탭을 닫기 전까지(sessionStorage) 다시 묻지 않음
+    // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
-    const TEST_PASSWORD = '1234'; // ← 테스트 페이지 비밀번호 (원하는 값으로 바꾸세요)
-    const TEST_UNLOCK_KEY = 'gumchim_test_unlocked';
-    const IS_TEST_PAGE = /\/1(\.html)?$/.test(window.location.pathname);
-
     function TestGate({ children }) {
-      const [unlocked, setUnlocked] = useState(() => {
-        if (!IS_TEST_PAGE) return true;
-        try { return sessionStorage.getItem(TEST_UNLOCK_KEY) === '1'; } catch (e) { return false; }
-      });
-      const [pw, setPw] = useState('');
-      const [err, setErr] = useState('');
-      if (unlocked) return children;
-      const submit = (e) => {
-        e.preventDefault();
-        if (pw === TEST_PASSWORD) {
-          try { sessionStorage.setItem(TEST_UNLOCK_KEY, '1'); } catch (er) {}
-          setUnlocked(true);
-        } else {
-          setErr('비밀번호가 맞지 않습니다.');
-          setPw('');
-        }
-      };
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
-          <form onSubmit={submit} className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm p-6">
-            <h1 className="text-lg font-extrabold text-slate-900">🧪 테스트 버전</h1>
-            <p className="text-sm text-slate-600 mt-1">테스트 페이지에 들어가려면 비밀번호를 입력하세요.</p>
-            <input
-              type="password"
-              autoFocus
-              autoComplete="off"
-              value={pw}
-              onChange={(e) => { setPw(e.target.value); setErr(''); }}
-              placeholder="비밀번호"
-              className="mt-4 w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400"
-            />
-            {err && <p className="text-xs text-rose-600 font-bold mt-2">{err}</p>}
-            <div className="flex gap-2 mt-4">
-              <a href="./" className="flex-1 text-center px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-sm font-bold">← 정식 버전</a>
-              <button type="submit" className="flex-1 px-3 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-bold">입장</button>
-            </div>
-          </form>
-        </div>
+        <>
+          <div className="bg-amber-400 text-slate-900 text-xs sm:text-sm font-black py-1 px-3 text-center flex items-center justify-center gap-2 shadow-sm sticky top-0 z-50">
+            <span>🧪</span>
+            <span>GUNCHIM 테스트 버전 (1.html)</span>
+            <span className="text-[11px] font-bold text-amber-950 underline ml-2">
+              <a href="./">정식 버전 가기 →</a>
+            </span>
+          </div>
+          {children}
+        </>
       );
     }
 
@@ -3388,8 +3355,9 @@
                   ⚡
                 </div>
                 <div className="min-w-0">
-                  <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate">
-                    월 검침 통합 관리 시스템
+                  <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate flex items-center gap-1.5">
+                    <span>월 검침 통합 관리 시스템</span>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-900 text-[10px] sm:text-xs font-black shrink-0">🧪 테스트</span>
                   </h1>
                   <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-400">
                     {lastSavedNote
