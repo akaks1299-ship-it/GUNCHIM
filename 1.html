@@ -459,7 +459,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 최적시간 간단화 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 (12/14)';
+    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 최적시간 접힘 1개/펼침 5개 · 정시(9·17·17:40·18시) 알림 · 소리 한 번 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 (12/14)';
 
     function TestGate({ children }) {
       return (
@@ -1233,31 +1233,217 @@
       return cands;
     }
     // 반환: 추천 후보(최대 3개, 시간순)
-    function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
+    function planMeterChains(steps, baseMs, nowMs, minS, maxS, n = 3) {
       const { info, nextStart } = meterChainSetup(steps);
       const from = Math.max(nowMs + 5000, baseMs - 3 * 60000);
-      const to = Math.max(from + info[0].cycle, baseMs + 6 * 60000);
+      const to = Math.max(from + info[0].cycle, baseMs + Math.max(6, n * 3) * 60000);
       const cands = chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, 60);
       cands.sort((a, b) => a.score - b.score);
       const goods = cands.filter((c) => c.good);
-      return (goods.length ? goods : cands).slice(0, 3).sort((a, b) => a.s0 - b.s0);
+      return (goods.length ? goods : cands).slice(0, n).sort((a, b) => a.s0 - b.s0);
     }
     // 🔍 맞는 시간 검색: 계량기 사이 이동 대기 시간이 설정한 min~max초에 딱 맞는(good) 시작 시각만
     // 시간순으로 최대 limit개. 목표 시각이 유효하면 그 −10분 ~ +120분, 아니면 지금부터 +120분을 훑되
     // 항상 지금 +5초 뒤부터 찾는다 (이미 지난 시각은 제외).
     function findMatchingChains(steps, baseMs, nowMs, minS, maxS, useTarget, limit) {
       const { info, nextStart } = meterChainSetup(steps);
-      const from = Math.max(nowMs + 5000, useTarget ? baseMs - 10 * 60000 : baseMs);
+      // 지금(+5초)부터 기준 시각 +120분까지 전부 훑어서, 기준 시각에 가까운 순으로 고른 뒤 시간순 표시 → 기준 시각 이전 후보도 포함
+      const from = nowMs + 5000;
       const to = Math.max(from + info[0].cycle, baseMs + 120 * 60000);
       const need = Math.ceil((to - from) / Math.max(1000, info[0].cycle)) + 2;
       const cands = chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, Math.min(6000, Math.max(1, need)));
-      return cands.filter((c) => c.good).sort((a, b) => a.s0 - b.s0).slice(0, limit || 12);
+      // 1순위: 조건(대기 min~max초)에 맞으면서 기준 시각에 가장 가까운 것 (이전·이후 모두 비교)
+      // 2순위: 기준 시각 ±15분 안에서 대기 시간이 min~max의 중간값(예: 3~10초 → 6.5초 → 6·7초)에 가장 가까운 것
+      const dist = (c) => Math.abs(c.s0 - baseMs);
+      const goods = cands.filter((c) => c.good).sort((a, b) => dist(a) - dist(b));
+      const waitOf = (c) => {
+        const g = c.legs.slice(1).map((l) => l.gap);
+        return g.length ? g.reduce((x, y) => x + y, 0) / g.length : 0;
+      };
+      const mid = (minS + maxS) / 2;
+      const first = goods[0];
+      const out = [];
+      if (first) out.push({ ...first, tag: '시간 가장 가까움' });
+      let pool = goods.filter((c) => c !== first && dist(c) <= 15 * 60000);
+      if (!pool.length) pool = goods.filter((c) => c !== first);
+      pool.sort((a, b) => Math.abs(waitOf(a) - mid) - Math.abs(waitOf(b) - mid) || dist(a) - dist(b));
+      if (pool[0]) out.push({ ...pool[0], tag: `대기 중간값(${mid % 1 ? mid.toFixed(1) : mid}초) 근처` });
+      return out;
     }
 
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
+    // ---- ⏰ 최적 시간 알람: 시간을 누르면 시작 5분 전에 소리·진동·알림 (이 기기·이 페이지가 열려 있을 때) ----
+    const PLAN_ALARM_KEY = 'gumchim_plan_alarm_v1';
+    const PLAN_ALARM_LEAD = 5 * 60000;
+    const planAlarm = { s0: 0, fireAt: 0, fired: true, audio: null };
+    (function planAlarmLoad() {
+      try {
+        const o = JSON.parse(localStorage.getItem(PLAN_ALARM_KEY) || 'null');
+        if (o && Number.isFinite(o.s0) && Number.isFinite(o.fireAt)) {
+          planAlarm.s0 = o.s0;
+          planAlarm.fireAt = o.fireAt;
+          planAlarm.fired = Boolean(o.fired);
+        }
+      } catch (e) {}
+    })();
+    function planAlarmSave() {
+      try { localStorage.setItem(PLAN_ALARM_KEY, JSON.stringify({ s0: planAlarm.s0, fireAt: planAlarm.fireAt, fired: planAlarm.fired })); } catch (e) {}
+    }
+    function planAlarmPending() {
+      return !planAlarm.fired && planAlarm.s0 > Date.now();
+    }
+    function planAudioCtx() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!planAlarm.audio) planAlarm.audio = new AC();
+        if (planAlarm.audio.state === 'suspended') planAlarm.audio.resume();
+        return planAlarm.audio;
+      } catch (e) { return null; }
+    }
+    // 깔끔한 '딩' 한 번 (부드럽게 시작해서 길게 사라지는 종소리)
+    function singleDing() {
+      const ctx = planAudioCtx();
+      if (!ctx) return;
+      try {
+        const t = ctx.currentTime + 0.02;
+        [[880, 0.5], [1760, 0.12]].forEach(([f, vol]) => {
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = 'sine';
+          o.frequency.value = f;
+          o.connect(g);
+          g.connect(ctx.destination);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+          o.start(t);
+          o.stop(t + 1.35);
+        });
+      } catch (e) {}
+    }
+    function planBeep() { singleDing(); }
+    function planAlarmBanner(msg) {
+      try {
+        const old = document.getElementById('plan-alarm-banner');
+        if (old) old.remove();
+        const box = document.createElement('div');
+        box.id = 'plan-alarm-banner';
+        box.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99999;background:#dc2626;color:#fff;font-weight:800;font-size:15px;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 12px;display:flex;align-items:center;gap:10px;box-shadow:0 4px 14px rgba(0,0,0,.35)';
+        const txt = document.createElement('span');
+        txt.style.flex = '1';
+        txt.textContent = '⏰ ' + msg;
+        const btn = document.createElement('button');
+        btn.textContent = '확인';
+        btn.style.cssText = 'background:#fff;color:#b91c1c;border:0;border-radius:8px;padding:6px 14px;font-weight:800;font-size:14px';
+        btn.onclick = () => box.remove();
+        box.appendChild(txt);
+        box.appendChild(btn);
+        document.body.appendChild(box);
+      } catch (e) {}
+    }
+    function planAlarmFire() {
+      const rem = Math.max(0, Math.round((planAlarm.s0 - Date.now()) / 1000));
+      const msg = `검침 시작 ${fmtHMS(planAlarm.s0)} · ${rem >= 60 ? fmtDur(rem) : rem + '초'} 뒤`;
+      planBeep();
+      try { if (navigator.vibrate) navigator.vibrate(300); } catch (e) {}
+      planAlarmBanner(msg);
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          const opt = { body: msg, tag: 'plan-alarm', requireInteraction: true, vibrate: [400, 200, 400] };
+          const viaSw = navigator.serviceWorker && navigator.serviceWorker.getRegistration
+            ? navigator.serviceWorker.getRegistration().then((reg) => { if (reg) return reg.showNotification('⏰ 검침 시작 임박', opt); throw new Error('no sw'); })
+            : Promise.reject(new Error('no sw'));
+          viaSw.catch(() => { try { new Notification('⏰ 검침 시작 임박', opt); } catch (e) {} });
+        }
+      } catch (e) {}
+    }
+    // 알람 대기 중에는 화면이 저절로 꺼지지 않게 함 (지원 브라우저만, 앱이 화면에 떠 있을 때)
+    const planWake = { lock: null };
+    async function planWakeSync() {
+      try {
+        const want = planAlarmPending() && document.visibilityState === 'visible';
+        if (want && !planWake.lock && navigator.wakeLock) {
+          planWake.lock = await navigator.wakeLock.request('screen');
+          planWake.lock.addEventListener('release', () => { planWake.lock = null; });
+        } else if (!want && planWake.lock) {
+          await planWake.lock.release();
+          planWake.lock = null;
+        }
+      } catch (e) {}
+    }
+    document.addEventListener('visibilitychange', planWakeSync);
+    function setPlanAlarm(s0) {
+      const now = Date.now();
+      if (!(s0 > now)) return;
+      planAudioCtx();   // 버튼을 누른 순간 소리 사용 허용(브라우저 정책)
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission();
+      } catch (e) {}
+      planAlarm.s0 = s0;
+      planAlarm.fireAt = Math.max(now, s0 - PLAN_ALARM_LEAD);   // 5분이 안 남았으면 바로 울림
+      planAlarm.fired = false;
+      planAlarmSave();
+      planWakeSync();
+      meterEmit();
+    }
+    function clearPlanAlarm() {
+      planAlarm.fired = true;
+      planAlarm.s0 = 0;
+      planAlarmSave();
+      planWakeSync();
+      meterEmit();
+    }
+    setInterval(() => {
+      if (!planAlarm.fired && planAlarm.s0 && Date.now() >= planAlarm.fireAt) {
+        const missed = Date.now() >= planAlarm.s0;   // 페이지가 닫혀 있어서 이미 시작 시각이 지났으면 조용히 폐기
+        planAlarm.fired = true;
+        planAlarmSave();
+        planWakeSync();
+        if (!missed) planAlarmFire();
+        meterEmit();
+      }
+    }, 1000);
+
+    // ---- 🔔 정시 소리 알림: 매일 정해진 시각(한국시간)에 '딩동' 소리 (이 페이지가 열려 있을 때) ----
+    const DAILY_KEY = 'gumchim_daily_chime_v1';
+    const DAILY_TIMES = ['09:00', '17:00', '17:40', '18:00'];
+    const dailyChime = { on: { '09:00': true, '17:00': true, '17:40': true, '18:00': true }, last: {} };
+    (function dailyLoad() {
+      try {
+        const o = JSON.parse(localStorage.getItem(DAILY_KEY) || 'null');
+        if (o && o.on) DAILY_TIMES.forEach((t) => { if (typeof o.on[t] === 'boolean') dailyChime.on[t] = o.on[t]; });
+        if (o && o.last) dailyChime.last = o.last;
+      } catch (e) {}
+    })();
+    function dailySave() {
+      try { localStorage.setItem(DAILY_KEY, JSON.stringify(dailyChime)); } catch (e) {}
+    }
+    function toggleDaily(t) {
+      dailyChime.on[t] = !dailyChime.on[t];
+      dailySave();
+      planAudioCtx();
+      meterEmit();
+    }
+    function playChime() {
+      singleDing();
+      try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) {}
+    }
+    // 소리는 한 번이라도 화면을 만진 뒤부터 낼 수 있어서(브라우저 정책) 터치할 때마다 소리 사용 허용
+    document.addEventListener('pointerdown', () => { planAudioCtx(); }, { passive: true });
+    setInterval(() => {
+      const p = getKSTParts(new Date());
+      const key = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+      if (dailyChime.on[key] && p.second < 30 && dailyChime.last[key] !== p.ymd) {
+        dailyChime.last[key] = p.ymd;
+        dailySave();
+        playChime();
+      }
+    }, 1000);
+
     const PLAN_KEY = 'gumchim_meter_plan_v1';
     function loadPlanPref() {
-      const d = { target: '17:00', targetLast: '07:00', min: 3, max: 10, flip: false, open: true };
+      const d = { target: '17:00', targetLast: '07:00', min: 3, max: 10, flip: false, open: false };
       try {
         const o = JSON.parse(localStorage.getItem(PLAN_KEY) || '{}');
         if (/^\d{2}:\d{2}$/.test(o.target || '')) d.target = o.target;
@@ -1332,14 +1518,29 @@
       const baseMs = useTarget ? targetMs : now;
       let plans = [];
       if (notReady.length === 0) {
-        plans = planMeterChains(ordered, now, now, pref.min, pref.max);
+        plans = planMeterChains(ordered, now, now, pref.min, pref.max, 5);
       }
       // 🔍 맞는 시간 검색 결과 — 조건(목표 시각·이동 시간·순서)이 바뀌면 바로 이 기준으로 다시 계산됨
       const matches = showSearch && notReady.length === 0
-        ? findMatchingChains(ordered, baseMs, now, pref.min, pref.max, useTarget, 12)
+        ? findMatchingChains(ordered, baseMs, now, pref.min, pref.max, useTarget, 2)
         : [];
       const remain = Math.max(0, Math.floor((targetMs - now) / 1000));
+      const alarmOn = planAlarmPending();
+      const isSet = (t) => alarmOn && planAlarm.s0 === t;
+      const toggleAlarm = (t) => { if (isSet(t)) clearPlanAlarm(); else setPlanAlarm(t); };
       const numsTxt = (n) => n.join('→');
+      const best = plans.length ? plans.reduce((a, b) => (b.score < a.score ? b : a)) : null;   // 가장 좋은 추천 1개
+      const planRow = (c) => (
+        <div key={c.s0} onClick={() => toggleAlarm(c.s0)} className={`flex items-center gap-2 flex-wrap rounded-lg border px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500 ' : ''}${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
+          <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
+          <span className="text-[11px] font-bold text-slate-500">
+            시작 · {Math.round((c.s0 - now) / 1000) >= 0 ? `${fmtDur((c.s0 - now) / 1000)} 후` : '지남'}
+          </span>
+          <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+            대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초
+          </span>
+        </div>
+      );
       return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
           <div className="flex items-center gap-3 flex-wrap">
@@ -1358,6 +1559,17 @@
               ⏱ 검침 최적 시간 {pref.open ? '▲' : '▼'}
             </button>
           </div>
+          {!pref.open && (
+            <div className="mt-2">
+              {notReady.length > 0 ? (
+                <div className="text-[11px] font-extrabold text-amber-700">{notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (⚙️ → 맞추기)</div>
+              ) : best ? (
+                planRow(best)
+              ) : (
+                <div className="text-xs font-bold text-slate-400">추천할 시작 시각이 없어요.</div>
+              )}
+            </div>
+          )}
           {pref.open && (
             <div className="mt-3 pt-3 border-t border-slate-200 space-y-2.5">
               <div className="space-y-2 text-xs font-bold text-slate-700">
@@ -1405,6 +1617,33 @@
                   </button>
                 </div>
               </div>
+              <div className="flex items-center gap-1.5 flex-wrap text-xs font-bold text-slate-700">
+                <span>🔔 정시 소리</span>
+                {DAILY_TIMES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => toggleDaily(t)}
+                    className={`px-2 py-1 rounded-lg border font-mono font-extrabold active:scale-95 ${dailyChime.on[t] ? 'bg-blue-600 border-blue-700 text-white' : 'bg-white border-slate-300 text-slate-400'}`}
+                  >
+                    {t}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={playChime}
+                  title="소리 들어보기"
+                  className="px-2 py-1 rounded-lg border border-slate-300 bg-white active:scale-95"
+                >
+                  🔊
+                </button>
+              </div>
+              {alarmOn && (
+                <div className="flex items-center gap-2 rounded-lg bg-blue-50 border border-blue-300 px-2.5 py-1.5 text-[11px] font-extrabold text-blue-900">
+                  <span>🔔 {fmtHMS(planAlarm.s0)} 시작 · {fmtHMS(planAlarm.fireAt)}에 알림</span>
+                  <button type="button" onClick={clearPlanAlarm} className="ml-auto px-2 py-0.5 rounded-lg bg-white border border-blue-300 active:scale-95">취소</button>
+                </div>
+              )}
               {notReady.length > 0 ? (
                 <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-extrabold px-3 py-2">
                   {notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (카드 위 ⚙️ → 맞추기).
@@ -1413,7 +1652,7 @@
                 /* 🔍 검색했을 때는 검색 결과만 표시 */
                 <div className="rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-2 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-extrabold text-blue-900">🔍 검색 결과</span>
+                    <span className="text-xs font-extrabold text-blue-900">🔍 검색 결과 · 누르면 5분 전 알림</span>
                     <span className="text-[11px] font-bold text-blue-700">
                       대기 {pref.min}~{pref.max}초 · {useTarget ? `${targetStr} 전후` : '지금부터'}
                     </span>
@@ -1431,8 +1670,8 @@
                     </div>
                   ) : (
                     matches.map((c) => (
-                      <div key={c.s0} className="flex items-center gap-2 flex-wrap rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5">
-                        <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{fmtHMS(c.s0)}</span>
+                      <div key={c.s0} onClick={() => toggleAlarm(c.s0)} className={`flex items-center gap-2 flex-wrap rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0) ? 'ring-2 ring-blue-500' : ''}`}>
+                        <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
                         <span className="text-[11px] font-bold text-slate-500">시작 · {fmtDur(Math.max(0, (c.s0 - now) / 1000))} 후</span>
                         <span className="ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
                           대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초
@@ -1446,18 +1685,8 @@
               ) : (
                 /* 현재 시각 기준 추천 */
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-500">지금 기준 추천</div>
-                  {plans.map((c) => (
-                    <div key={c.s0} className={`flex items-center gap-2 flex-wrap rounded-lg border px-2.5 py-1.5 ${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
-                      <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{fmtHMS(c.s0)}</span>
-                      <span className="text-[11px] font-bold text-slate-500">
-                        시작 · {Math.round((c.s0 - now) / 1000) >= 0 ? `${fmtDur((c.s0 - now) / 1000)} 후` : '지남'}
-                      </span>
-                      <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
-                        대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초
-                      </span>
-                    </div>
-                  ))}
+                  <div className="text-[11px] font-bold text-slate-500">지금 기준 추천 · 시간을 누르면 5분 전 알림</div>
+                  {plans.map((c) => planRow(c))}
                 </div>
               )}
             </div>
@@ -3666,7 +3895,7 @@
         }
       };
 
-      // ---- 👉 스와이프로 메뉴 이동: 오른쪽으로 밀면 다음 메뉴, 왼쪽으로 밀면 이전 메뉴 ----
+      // ---- 👉 스와이프로 메뉴 이동: 왼쪽으로 밀면 다음 메뉴, 오른쪽으로 밀면 이전 메뉴 (순환) ----
       //  입력칸·가로 스크롤 영역(표 등)에서 시작한 드래그는 무시한다.
       const TAB_ORDER = ['input', 'temp', 'sheet', 'monthend'];
       const swipeStart = (e) => {
@@ -3694,8 +3923,9 @@
         const dy = t.clientY - st.y;
         if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
         const i = TAB_ORDER.indexOf(activeTab);
-        const ni = dx > 0 ? i + 1 : i - 1;
-        if (i < 0 || ni < 0 || ni >= TAB_ORDER.length) return;
+        if (i < 0) return;
+        // 왼쪽으로 밀면 다음 메뉴, 오른쪽으로 밀면 이전 메뉴 (끝에서는 반대쪽 끝으로 순환)
+        const ni = (i + (dx < 0 ? 1 : -1) + TAB_ORDER.length) % TAB_ORDER.length;
         setActiveTab(TAB_ORDER[ni]);
         window.scrollTo({ top: 0 });
       };
