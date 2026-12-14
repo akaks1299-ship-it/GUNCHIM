@@ -458,15 +458,23 @@
     // =========================================================================
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
+    // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
+    const TEST_CHANGELOG = '바퀴 끝 공백(초) 추가 (12/14)';
+
     function TestGate({ children }) {
       return (
         <>
-          <div className="bg-amber-400 text-slate-900 text-xs sm:text-sm font-black py-1 px-3 text-center flex items-center justify-center gap-2 shadow-sm sticky top-0 z-50">
-            <span>🧪</span>
-            <span>GUNCHIM 테스트 버전 (1.html)</span>
-            <span className="text-[11px] font-bold text-amber-950 underline ml-2">
-              <a href="./">정식 버전 가기 →</a>
+          <div className="bg-amber-400 text-slate-900 text-xs sm:text-sm font-black py-1 px-2 sm:px-3 text-center flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-tight shadow-sm sticky top-0 z-50">
+            <span className="flex items-center gap-1 shrink-0">
+              <span>🧪</span>
+              <span>GUNCHIM 테스트 버전</span>
             </span>
+            <span className="rounded-full bg-amber-950/15 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-amber-950">
+              최근 변경: {TEST_CHANGELOG}
+            </span>
+            <a href="./" className="shrink-0 text-[10px] sm:text-[11px] font-bold text-amber-950 underline">
+              정식 버전 가기 →
+            </a>
           </div>
           {children}
         </>
