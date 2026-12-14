@@ -459,7 +459,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '바퀴 끝 공백(초) 추가 (12/14)';
+    const TEST_CHANGELOG = '바퀴 끝 공백 · 최적시간 검색 (12/14)';
 
     function TestGate({ children }) {
       return (
@@ -993,8 +993,9 @@
       if (t >= 60) return `${Math.floor(t / 60)}시간`;
       return `${t}분`;
     };
-    // steps: [{id,label,nums:[13,14,15],cfg:{count,sec,gap},sync:{num,t}}] 순서대로 검침. 반환: 추천 후보(최대 3개, 시간순)
-    function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
+    // steps: [{id,label,nums:[13,14,15],cfg:{count,sec,gap},sync:{num,t}}] 순서대로 검침.
+    // 각 계량기의 한 바퀴(cycle)·첫 번호가 뜨는 시각(first)·검침 소요(dur)를 미리 계산해 둔다.
+    function meterChainSetup(steps) {
       const info = steps.map((st) => {
         const stepMs = st.cfg.sec * 1000;
         const cycle = stepMs * st.cfg.count + Math.max(0, Number(st.cfg.gap) || 0) * 1000;   // 바퀴 끝 공백 포함
@@ -1015,10 +1016,12 @@
         const f = info[k].first;
         return t <= f ? f : f + Math.ceil((t - f) / info[k].cycle) * info[k].cycle;
       };
-      const from = Math.max(nowMs + 5000, baseMs - 3 * 60000);
-      const to = Math.max(from + info[0].cycle, baseMs + 6 * 60000);
+      return { info, nextStart };
+    }
+    // from ~ to 사이를 첫 계량기 한 바퀴 간격으로 훑어 시작 시각 후보를 만든다 (limit개까지)
+    function chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, limit) {
       const cands = [];
-      for (let s0 = nextStart(0, from); s0 <= to && cands.length < 60; s0 += info[0].cycle) {
+      for (let s0 = nextStart(0, from); s0 <= to && cands.length < limit; s0 += info[0].cycle) {
         const legs = [];
         let t = s0;
         let good = true;
@@ -1034,9 +1037,28 @@
         const dist = Math.abs(s0 - baseMs) / 1000;
         cands.push({ s0, legs, good, extra, score: (good ? 0 : 1e6 + extra * 1000) + dist });
       }
+      return cands;
+    }
+    // 반환: 추천 후보(최대 3개, 시간순)
+    function planMeterChains(steps, baseMs, nowMs, minS, maxS) {
+      const { info, nextStart } = meterChainSetup(steps);
+      const from = Math.max(nowMs + 5000, baseMs - 3 * 60000);
+      const to = Math.max(from + info[0].cycle, baseMs + 6 * 60000);
+      const cands = chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, 60);
       cands.sort((a, b) => a.score - b.score);
       const goods = cands.filter((c) => c.good);
       return (goods.length ? goods : cands).slice(0, 3).sort((a, b) => a.s0 - b.s0);
+    }
+    // 🔍 맞는 시간 검색: 계량기 사이 이동 대기 시간이 설정한 min~max초에 딱 맞는(good) 시작 시각만
+    // 시간순으로 최대 limit개. 목표 시각이 유효하면 그 −10분 ~ +120분, 아니면 지금부터 +120분을 훑되
+    // 항상 지금 +5초 뒤부터 찾는다 (이미 지난 시각은 제외).
+    function findMatchingChains(steps, baseMs, nowMs, minS, maxS, useTarget, limit) {
+      const { info, nextStart } = meterChainSetup(steps);
+      const from = Math.max(nowMs + 5000, useTarget ? baseMs - 10 * 60000 : baseMs);
+      const to = Math.max(from + info[0].cycle, baseMs + 120 * 60000);
+      const need = Math.ceil((to - from) / Math.max(1000, info[0].cycle)) + 2;
+      const cands = chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, Math.min(6000, Math.max(1, need)));
+      return cands.filter((c) => c.good).sort((a, b) => a.s0 - b.s0).slice(0, limit || 12);
     }
 
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
@@ -1056,6 +1078,7 @@
     function MeterTimingPlanner({ ind, gen }) {
       const [, setTick] = useState(0);
       const [pref, setPref] = useState(loadPlanPref);
+      const [showSearch, setShowSearch] = useState(false);
       useEffect(() => {
         const bump = () => setTick((n) => n + 1);
         window.addEventListener('meterclock-change', bump);
@@ -1093,6 +1116,10 @@
         plans = planMeterChains(ordered, baseMs, now, pref.min, pref.max);
         if (useTarget && targetMs - now > 60000) nowPlan = planMeterChains(ordered, now, now, pref.min, pref.max)[0] || null;
       }
+      // 🔍 맞는 시간 검색 결과 — 조건(목표 시각·이동 시간·순서)이 바뀌면 바로 이 기준으로 다시 계산됨
+      const matches = showSearch && notReady.length === 0
+        ? findMatchingChains(ordered, baseMs, now, pref.min, pref.max, useTarget, 12)
+        : [];
       const remain = Math.max(0, Math.floor((targetMs - now) / 1000));
       const numsTxt = (n) => n.join('→');
       return (
@@ -1146,7 +1173,66 @@
                 >
                   순서 {ordered.map((o) => o.label).join(' → ')} ⇄
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSearch((v) => !v)}
+                  disabled={notReady.length > 0}
+                  className={`px-2.5 py-1 rounded-lg border font-extrabold active:scale-95 ${notReady.length > 0 ? 'bg-slate-100 border-slate-300 text-slate-400' : showSearch ? 'bg-blue-600 border-blue-700 text-white' : 'bg-white border-slate-300 text-slate-700'}`}
+                >
+                  🔍 맞는 시간 검색
+                </button>
               </div>
+              {showSearch && notReady.length === 0 && (
+                <div className="rounded-xl border border-blue-300 bg-blue-50 px-3 py-2 space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-extrabold text-blue-900">🔍 조건에 맞는 시작 시각</span>
+                    <span className="text-[11px] font-bold text-blue-700">
+                      이동 {pref.min}~{pref.max}초에 딱 맞는 때만 · {useTarget ? `${pref.target} −10분 ~ +120분` : '지금부터 2시간'}
+                    </span>
+                    {matches.length > 0 && (
+                      <span className="text-[11px] font-extrabold text-blue-800">{matches.length === 12 ? '가까운 12개' : `${matches.length}개`}</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowSearch(false)}
+                      className="ml-auto px-2 py-0.5 rounded-lg bg-white border border-blue-300 text-[11px] font-extrabold text-blue-800 active:scale-95"
+                    >
+                      ✕ 닫기
+                    </button>
+                  </div>
+                  {matches.length === 0 ? (
+                    <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-extrabold px-3 py-2 leading-relaxed">
+                      앞으로 2시간 안에는 설정한 이동 시간({pref.min}~{pref.max}초)에 딱 맞는 시간대가 없어요. 이동 시간 범위를 조금 넓혀 보세요.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {matches.map((c) => {
+                        const total = Math.round((c.legs[c.legs.length - 1].end - c.s0) / 1000);
+                        return (
+                          <div key={c.s0} className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{fmtHMS(c.s0)}</span>
+                              <span className="text-[11px] font-bold text-slate-500">시작 · {fmtDur(Math.max(0, (c.s0 - now) / 1000))} 후</span>
+                              <span className="ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white">전체 {fmtDur(total)}</span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] font-mono font-bold text-slate-700 tabular-nums">
+                              {c.legs.map((l, i) => (
+                                <div key={l.id}>
+                                  {i > 0 && <span className="font-sans text-emerald-700">🚶 {l.gap}초 대기</span>}
+                                  <span className="font-sans">{l.label}</span> {numsTxt(l.nums)}번 · {fmtHMS(l.start)} ~ {fmtHMS(l.end)}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="text-[11px] font-medium text-slate-500">
+                    시작 = 첫 계량기에서 첫 번호가 뜨는 순간 · 전체 = 마지막 번호 표시가 끝날 때까지.
+                  </div>
+                </div>
+              )}
               {notReady.length > 0 ? (
                 <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-extrabold px-3 py-2">
                   {notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (카드 위 ⚙️ → 맞추기).
