@@ -459,7 +459,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 정시 소리 기본 꺼짐 · 누른 최적시간 고정 · 완료표 온도 맨 위 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 · 최적시간 순서 버튼 삭제(산업/일반 먼저 모두 표시) · 검색 후보 최대 6개 · 산업 먼저 → 일반 먼저 순 정렬 (12/14)';
+    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 정시 소리 기본 꺼짐 · 누른 최적시간 고정 · 완료표 온도 맨 위 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 · 최적시간 순서 버튼 삭제(산업/일반 먼저 모두 표시) · 검색 후보 최대 6개 · 산업 먼저 → 일반 먼저 순 정렬 (12/14) · NAS 이동 버튼 추가 (12/16)';
 
     function TestGate({ children }) {
       return (
@@ -2616,6 +2616,7 @@
     // 변압기 온도 검침 (200 / 250 / 600 · 9, 12, 15, 18, 21시 · 실외온도 자동)
     // =========================================================================
     const GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1vQXTgqfqfjT1CmknF2cWfxeHsTpH-tv0rAs41oFaufg/edit?gid=1770903618#gid=1770903618'; // 상단 '구글시트' 버튼 링크
+    const NAS_URL = 'https://akaks1299-ship-it.github.io/nas/'; // 상단 'NAS' 버튼 링크 (경남회관 NAS)
     const TEMP_SLOTS = [9, 12, 15, 18, 21];
     const TEMP_TRAFOS = [
       { key: 't200', label: '200' },
@@ -4092,7 +4093,7 @@
               </div>
 
               {/* 모바일: 5개 버튼을 같은 너비·높이로 좌우 끝까지 균등 배치 / sm 이상: 한 줄 우측 정렬 */}
-              <div className="flex w-full items-stretch gap-1.5 sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 [&>*]:whitespace-nowrap">
+              <div className="flex w-full items-stretch gap-1 sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 [&>*]:whitespace-nowrap">
 
                 <button
                   type="button"
@@ -4142,6 +4143,14 @@
                 >
                   <span className="sm:hidden">📗 시트</span>
                   <span className="hidden sm:inline">📗 구글시트</span>
+                </a>
+
+                <a
+                  href={NAS_URL}
+                  title="경남회관 NAS로 이동"
+                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-sky-600 hover:bg-sky-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                >
+                  📁 NAS
                 </a>
               </div>
             </div>
