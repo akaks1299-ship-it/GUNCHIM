@@ -1708,7 +1708,7 @@
     function MeterSyncBar({ id, defaultNum }) {
       const { cfg, sync, cur, status } = useMeterClock(id);
       const [pick, setPick] = useState(String(defaultNum));
-      const [showCfg, setShowCfg] = useState(() => !getMeterCfg(id).configured);
+      const [showCfg, setShowCfg] = useState(() => (window.__DEMO_OPEN_ID === id) ? true : !getMeterCfg(id).configured);
       const [secIn, setSecIn] = useState(() => String(getMeterCfg(id).sec));
       const [countIn, setCountIn] = useState(() => String(getMeterCfg(id).count));
       const [holdPct, setHoldPct] = useState(window.__DEMO_HOLD || 0);
@@ -7891,7 +7891,7 @@
       );
     }
 
-    window.__DEMO_HOLD = 45;
+    window.__DEMO_HOLD = 45; window.__DEMO_OPEN_ID = 'ind';
     const root = ReactDOM.createRoot(document.getElementById('root'));
     root.render(<App />);
   </script>
