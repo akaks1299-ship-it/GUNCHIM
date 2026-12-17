@@ -29,12 +29,12 @@
   } else if (q.indexOf('big') >= 0) {
     const now = Date.now();
     const rows = [];
-    for (let i = 517; i >= 0; i--) rows.push({ t: now - (i + 1) * 11 * 60 * 1000, id: i < 8 ? 'ev' : 'gen', num: (i % 22) + 1, d: Math.round((i % 4) * 0.5 * 10) / 10, v: 2 });
+    for (let i = 517; i >= 0; i--) rows.push({ t: now - (i + 1) * 11 * 60 * 1000, id: i < 8 ? 'gen' : 'ev', num: (i % 22) + 1, d: Math.round((i % 4) * 0.5 * 10) / 10, v: 2 });
     rows.sort((a, b) => a.t - b.t);
     try {
       localStorage.setItem(KEY, JSON.stringify(rows));
       localStorage.setItem(KEYS[1], '1');
-      out.textContent = `주입 완료(대량): 전체 ${rows.length}건 (gen ${rows.filter((x) => x.id === 'gen').length}건, ev ${rows.filter((x) => x.id === 'ev').length}건)`;
+      out.textContent = `주입 완료(대량): 전체 ${rows.length}건 (ev ${rows.filter((x) => x.id === 'ev').length}건, gen ${rows.filter((x) => x.id === 'gen').length}건)`;
     } catch (e) { out.textContent = '주입 실패: ' + e; }
   } else {
     const now = Date.now();
