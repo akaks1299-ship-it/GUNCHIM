@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>검증용 기록 주입/정리</title>
+</head>
+<body style="font-family:sans-serif;padding:16px">
+<h3>검증용: 입력 시간차이 기록 샘플 주입 / 정리</h3>
+<p id="out">…</p>
+<p>서버(meterClock)는 건드리지 않습니다. 같은 출처의 localStorage 만 다룹니다.</p>
+<script>
+  const out = document.getElementById('out');
+  const KEYS = ['gumchim_meter_delaylog_v1', 'gumchim_meter_delaylog_synced_v1'];
+  const q = location.search;
+  if (q.indexOf('clear') >= 0) {
+    KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch (e) {} });
+    out.textContent = '정리 완료: 샘플 기록을 지웠습니다.';
+  } else if (q.indexOf('big') >= 0) {
+    // 500건 상한 확인용: 518건 주입
+    const now = Date.now();
+    const rows = [];
+    for (let i = 517; i >= 0; i--) rows.push({ t: now - (i + 1) * 11 * 60 * 1000, id: i < 8 ? 'ind' : 'gen', num: (i % 22) + 1, d: Math.round((i % 4) * 0.5 * 10) / 10, v: 2 });
+    rows.sort((a, b) => a.t - b.t);
+    try {
+      localStorage.setItem(KEYS[0], JSON.stringify(rows));
+      localStorage.setItem(KEYS[1], '1');
+      out.textContent = `주입 완료(대량): 전체 ${rows.length}건 (gen ${rows.filter((x) => x.id === 'gen').length}건, ind ${rows.filter((x) => x.id === 'ind').length}건)`;
+    } catch (e) { out.textContent = '주입 실패: ' + e; }
+  } else {
+    const now = Date.now();
+    const rows = [];
+    const push = (id, num, d, agoMs) => rows.push({ t: now - agoMs, id, num, d, v: 2 });
+    // 일반용: 최근 약 18분 사이 12건 (번호가 떠 있는 동안 입력 0~2.5초, 가끔 빠르게 친 -값)
+    for (let i = 11; i >= 0; i--) {
+      const d = i % 4 === 0 ? -0.8 : i % 3 === 0 ? 2.4 : Math.round((i % 5) * 0.4 * 10) / 10;
+      push('gen', (i % 22) + 1, d, i * 91 * 1000 + 15000);
+    }
+    // 일반용: 어제(12/16) 저녁 기록 6건 — 날짜 표시가 바뀌는지 확인
+    for (let i = 5; i >= 0; i--) push('gen', (i % 22) + 1, Math.round((i % 3) * 0.7 * 10) / 10, (26 + i * 2) * 3600 * 1000);
+    // 일반용: 자정 직후 기록 1건 — 기준 시각이 전날이면 MM/DD 까지 표시되는지 확인
+    const midnight = new Date(); midnight.setHours(0, 0, 2, 0);
+    const agoMid = now - midnight.getTime();
+    if (agoMid > 0) push('gen', 7, 5, agoMid);
+    // 산업용: 최근 8건
+    for (let i = 7; i >= 0; i--) push('ind', (i % 18) + 1, Math.round((i % 3) * 0.7 * 10) / 10, (i + 1) * 23 * 60 * 1000);
+    rows.sort((a, b) => a.t - b.t);
+    try {
+      localStorage.setItem(KEYS[0], JSON.stringify(rows));
+      localStorage.setItem(KEYS[1], '1');
+      out.textContent = `주입 완료: 전체 ${rows.length}건 (gen ${rows.filter((x) => x.id === 'gen').length}건, ind ${rows.filter((x) => x.id === 'ind').length}건)`;
+    } catch (e) { out.textContent = '주입 실패: ' + e; }
+  }
+</script>
+<p><a href="./index.html?v=verify">index.html</a> · <a href="./verify-seed.html?big=1">대량 주입(big=1)</a> · <a href="./verify-seed.html?clear=1">정리(clear=1)</a></p>
+</body>
+</html>
