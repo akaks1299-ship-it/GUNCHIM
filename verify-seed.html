@@ -2,36 +2,39 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>검증용 기록 주입</title>
+<title>검증용 기록 주입/정리</title>
 </head>
 <body style="font-family:sans-serif;padding:16px">
-<h3>검증용: 입력 시간차이 기록 샘플 주입</h3>
-<p id="out">주입 중…</p>
-<p>주입 뒤 <a href="./1.html?v=verify">1.html</a> 로 이동합니다. 서버(meterClock)는 건드리지 않습니다.</p>
+<h3>검증용: 입력 시간차이 기록 샘플 주입 / 정리</h3>
+<p id="out">…</p>
+<p>서버(meterClock)는 건드리지 않습니다.</p>
 <script>
-  // 같은 출처(akaks1299-ship-it.github.io)의 localStorage 에만 샘플 기록을 넣는다.
-  // 서버 공유 값(meterClock/auto)은 건드리지 않음 → 서버로 올라갈 일 없음.
-  const now = Date.now();
-  const out = [];
-  const push = (id, num, d, agoMs) => out.push({ t: now - agoMs, id, num, d, v: 2 });
-  // 일반용(gen): 오늘 30건 — 번호가 떠 있는 동안(+), 지난 뒤(+큰 값), 뜨기 전(−)
-  for (let i = 29; i >= 0; i--) {
-    const num = (i % 22) + 1;
-    const d = i % 7 === 0 ? -1.3 : i % 5 === 0 ? 7.4 : Math.round((i % 4) * 0.4 * 10) / 10;
-    push('gen', num, d, i * 37 * 60 * 1000 + 41000);
-  }
-  // 일반용: 어제·그저께 기록 (날짜 표시 확인)
-  for (let i = 11; i >= 0; i--) push('gen', (i % 22) + 1, Math.round((i % 3) * 0.6 * 10) / 10, (26 + i) * 3600 * 1000);
-  // 산업용(ind): 오늘 8건 정도 (기본 10건 보기 확인)
-  for (let i = 7; i >= 0; i--) push('ind', (i % 18) + 1, Math.round((i % 3) * 0.7 * 10) / 10, (i + 1) * 23 * 60 * 1000);
-  out.sort((a, b) => a.t - b.t);
-  try {
-    localStorage.setItem('gumchim_meter_delaylog_v1', JSON.stringify(out));
-    localStorage.setItem('gumchim_meter_delaylog_synced_v1', '1');   // 연동 이전 기록으로 다시 올리지 않게
-    document.getElementById('out').textContent = `주입 완료: 전체 ${out.length}건 (gen ${out.filter(x => x.id === 'gen').length}건, ind ${out.filter(x => x.id === 'ind').length}건)`;
-  } catch (e) {
-    document.getElementById('out').textContent = '주입 실패: ' + e;
+  // 같은 출처(akaks1299-ship-it.github.io)의 localStorage 만 다룬다. ?clear=1 이면 샘플 기록을 지운다.
+  const out = document.getElementById('out');
+  const KEYS = ['gumchim_meter_delaylog_v1', 'gumchim_meter_delaylog_synced_v1'];
+  if (location.search.indexOf('clear') >= 0) {
+    KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch (e) {} });
+    out.textContent = '정리 완료: 샘플 기록을 지웠습니다.';
+  } else {
+    const now = Date.now();
+    const rows = [];
+    const push = (id, num, d, agoMs) => rows.push({ t: now - agoMs, id, num, d, v: 2 });
+    for (let i = 29; i >= 0; i--) {
+      const d = i % 7 === 0 ? -1.3 : i % 5 === 0 ? 7.4 : Math.round((i % 4) * 0.4 * 10) / 10;
+      push('gen', (i % 22) + 1, d, i * 37 * 60 * 1000 + 41000);
+    }
+    for (let i = 11; i >= 0; i--) push('gen', (i % 22) + 1, Math.round((i % 3) * 0.6 * 10) / 10, (26 + i) * 3600 * 1000);
+    for (let i = 7; i >= 0; i--) push('ind', (i % 18) + 1, Math.round((i % 3) * 0.7 * 10) / 10, (i + 1) * 23 * 60 * 1000);
+    rows.sort((a, b) => a.t - b.t);
+    try {
+      localStorage.setItem(KEYS[0], JSON.stringify(rows));
+      localStorage.setItem(KEYS[1], '1');
+      out.textContent = `주입 완료: 전체 ${rows.length}건 (gen ${rows.filter((x) => x.id === 'gen').length}건, ind ${rows.filter((x) => x.id === 'ind').length}건)`;
+    } catch (e) {
+      out.textContent = '주입 실패: ' + e;
+    }
   }
 </script>
+<p><a href="./1.html?v=verify">1.html</a> · <a href="./verify-seed.html?clear=1">정리(clear=1)</a></p>
 </body>
 </html>
