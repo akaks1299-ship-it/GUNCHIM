@@ -1,0 +1,33 @@
+{
+  "name": "경남무역회관 월 검침 관리",
+  "short_name": "검침관리",
+  "description": "경남무역회관 전기 월 검침 통합 관리 시스템",
+  "lang": "ko",
+  "id": "/GUNCHIM/",
+  "start_url": "/GUNCHIM/",
+  "scope": "/GUNCHIM/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0f172a",
+  "background_color": "#f1f5f9",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

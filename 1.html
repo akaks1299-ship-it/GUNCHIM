@@ -3,20 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="월검침관리" />
   <meta name="theme-color" content="#0f172a" />
   <title>월 검침 통합 관리 시스템 [🧪 테스트]</title>
-  <head>
-<meta charset="UTF-8">
-<title>검침 관리 시스템 [🧪 테스트]</title>
 
-<!-- 주소창 아이콘 (파비콘) -->
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 14l4-4'/%3E%3Cpath d='M3.34 19a10 10 0 1 1 17.32 0'/%3E%3Ccircle cx='12' cy='14' r='2'/%3E%3C/svg%3E">
-  </head>
-  <!-- PWA 매니페스트 연결 -->
+  <!-- PWA 매니페스트 · 홈 화면 아이콘 (정식과 동일 — 설치하면 start_url=/GUNCHIM/ 로 정식이 열림) -->
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <!-- Tailwind CSS & 폰트 -->
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -4059,9 +4057,12 @@
           <header className="bg-slate-900 text-white shadow-md md:sticky md:top-0 z-30">
             <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1 sm:py-2 flex flex-wrap items-center justify-between gap-1 sm:gap-2">
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 w-full sm:w-auto">
-                <div className="hidden sm:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-600 items-center justify-center font-extrabold text-amber-300 text-base sm:text-lg shadow-inner shrink-0">
-                  ⚡
-                </div>
+                <img
+                  src="./icon-192.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="hidden sm:block w-9 h-9 rounded-xl shrink-0 shadow-inner"
+                />
                 <div className="min-w-0">
                   <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate flex items-center gap-1.5">
                     <span>월 검침 통합 관리 시스템</span>
