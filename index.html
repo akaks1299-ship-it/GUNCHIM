@@ -2908,12 +2908,13 @@
     // 4교대 순환: 차주임 → 진과장 → 장과장 → 장주임 (4일 주기 무한 순환, 과거·미래 모두 계산)
     const DUTY_ROTATION = ['차주임', '진과장', '장과장', '장주임'];
     const DUTY_ANCHOR_YMD = '2026-12-18';   // 2026-12-18(금) = 차주임
+    // 사람별 고유 색 (파스텔 톤) — 달력 당직 배지·휴가 배지·선택 패널·요약이 모두 같은 색을 쓴다
     const DUTY_WHO_STYLE = {
-      '차주임': 'bg-rose-600 text-white',        // 사용자 본인 강조
-      '진과장': 'bg-blue-600 text-white',
-      '장과장': 'bg-emerald-600 text-white',
-      '장주임': 'bg-amber-400 text-slate-950',
-      '소장': 'bg-violet-600 text-white',   // 휴가 대상 전용 (당직 로테이션에는 없음)
+      '차주임': 'bg-sky-100 text-sky-800 border border-sky-300',             // 본인
+      '진과장': 'bg-emerald-100 text-emerald-800 border border-emerald-300',
+      '장과장': 'bg-amber-100 text-amber-800 border border-amber-300',
+      '장주임': 'bg-violet-100 text-violet-800 border border-violet-300',
+      '소장': 'bg-teal-100 text-teal-800 border border-teal-300',           // 휴가 대상 전용 (당직 로테이션에는 없음)
     };
     const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산', '소장': '소' };   // 달력 칸에는 한 글자로 크게
     const DUTY_LEAVE_TARGETS = ['차주임', '진과장', '장과장', '장주임', '소장'];   // 휴가 대상 버튼 (당직 4교대 + 소장)
@@ -6173,9 +6174,9 @@
                         const leaves = dutyLeavesFor(c.ymd);
                         // 색 구분: 오늘 = 파랑, 법정공휴일 = 장미빛 빨강, 선택 = 남보라 외곽선(shadow)
                         const cellColor = isToday
-                          ? 'border-blue-600 bg-sky-50 ring-2 ring-blue-600'
+                          ? 'border-blue-400 bg-blue-50/80 ring-2 ring-blue-300'
                           : isHoliday
-                          ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-200'
+                          ? 'border-rose-300 bg-rose-50/70 ring-1 ring-rose-100'
                           : 'border-slate-200 bg-white';
                         return (
                           <button
@@ -6183,11 +6184,11 @@
                             type="button"
                             data-duty-date={c.ymd}
                             onClick={() => setDutySelYmd(c.ymd)}
-                            className={`relative flex flex-col items-center justify-start min-w-0 h-[92px] sm:h-[116px] overflow-hidden rounded-lg border px-0.5 py-1 sm:p-1.5 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#6366f1]' : ''}`}
+                            className={`relative flex flex-col items-center justify-start min-w-0 h-[92px] sm:h-[116px] overflow-hidden rounded-lg border px-0.5 py-1 sm:p-1.5 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
                           >
                             {isToday ? (
-                              <span className="self-start inline-flex items-center justify-center min-w-[18px] h-[18px] sm:min-w-[24px] sm:h-[24px] px-1 rounded-full bg-blue-600 text-white text-[10px] sm:text-sm font-black leading-none">
+                              <span className="self-start inline-flex items-center justify-center min-w-[18px] h-[18px] sm:min-w-[24px] sm:h-[24px] px-1 rounded-full bg-blue-100 text-blue-800 border border-blue-400 text-[10px] sm:text-sm font-black leading-none">
                                 {c.day}
                               </span>
                             ) : (
@@ -6196,7 +6197,7 @@
                               </span>
                             )}
                             {isToday && (
-                              <span className="absolute top-0.5 right-0.5 rounded bg-blue-600 px-0.5 sm:px-1 text-[7px] sm:text-[9px] font-extrabold leading-tight text-white">
+                              <span className="absolute top-0.5 right-0.5 rounded bg-blue-100 border border-blue-300 px-0.5 sm:px-1 text-[7px] sm:text-[9px] font-extrabold leading-tight text-blue-800">
                                 오늘
                               </span>
                             )}
@@ -6204,7 +6205,7 @@
                               {DUTY_SHORT[c.person] || c.person}
                             </span>
                             {c.holiday && (
-                              <span className="mt-0.5 max-w-full rounded bg-rose-500 px-0.5 sm:px-1 text-[8px] sm:text-[10px] font-extrabold leading-[1.15] text-white break-keep">
+                              <span className="mt-0.5 max-w-full rounded bg-rose-100 border border-rose-300 px-0.5 sm:px-1 text-[8px] sm:text-[10px] font-extrabold leading-[1.15] text-rose-700 break-keep">
                                 {c.holiday}
                               </span>
                             )}
@@ -6215,7 +6216,7 @@
                                 <span
                                   key={it.id}
                                   title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
-                                  className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-emerald-600 px-1 py-0.5 text-[10px] sm:text-[13px] font-extrabold leading-none text-white border border-emerald-800 shadow-sm"
+                                  className={`mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md px-1 py-0.5 text-[10px] sm:text-[13px] font-extrabold leading-none shadow-sm ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}
                                 >
                                   {lNote ? `${lNote}·${lShort}` : `휴가·${lShort}`}
                                 </span>
@@ -6244,7 +6245,7 @@
                               {person}
                             </span>
                             {holiday && (
-                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-red-100 text-red-700 whitespace-nowrap">
+                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-rose-100 border border-rose-300 text-rose-700 whitespace-nowrap">
                                 🎌 {holiday}
                               </span>
                             )}
@@ -6263,10 +6264,10 @@
                                   key={name}
                                   type="button"
                                   onClick={() => setDutyWho(name)}
-                                  className={`px-2 py-1 rounded-lg border text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
+                                  className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
                                     dutyWho === name
-                                      ? DUTY_WHO_STYLE[name] + ' border-transparent ring-2 ring-offset-1 ring-slate-400'
-                                      : 'bg-white border-slate-300 text-slate-600'
+                                      ? DUTY_WHO_STYLE[name] + ' ring-2 ring-offset-1 ring-slate-400'
+                                      : 'bg-white border border-slate-300 text-slate-600'
                                   }`}
                                 >
                                   {name}
@@ -6363,7 +6364,7 @@
                               <div className="mt-1 space-y-1">
                                 {monthHolidays.map((h) => (
                                   <div key={h.ymd} className="flex flex-wrap items-center gap-1">
-                                    <span className="rounded bg-rose-500 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-extrabold text-white whitespace-nowrap">{h.mm}/{h.dd}({h.dow}) {h.name}</span>
+                                    <span className="rounded bg-rose-100 border border-rose-300 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-extrabold text-rose-700 whitespace-nowrap">{h.mm}/{h.dd}({h.dow}) {h.name}</span>
                                     <span className="text-slate-400">·</span>
                                     <span className={`rounded px-1.5 py-0.5 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[h.person] || 'bg-slate-500 text-white'}`}>{h.person}</span>
                                   </div>
