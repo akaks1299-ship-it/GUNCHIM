@@ -1294,10 +1294,11 @@
     }
 
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
-    // ---- ⏰ 최적 시간 알람: 시간을 누르면 시작 5분 전에 소리·진동·알림 (이 기기·이 페이지가 열려 있을 때) ----
+    // ---- ⏰ 최적 시간 알람: 시간을 누르면 시작 5분 전 + 10초 전 두 번 소리·진동·알림 (이 기기·이 페이지가 열려 있을 때) ----
     const PLAN_ALARM_KEY = 'gumchim_plan_alarm_v1';
     const PLAN_ALARM_LEAD = 5 * 60000;
-    const planAlarm = { s0: 0, fireAt: 0, fired: true, gaps: [], good: true, order: '', audio: null };
+    const PLAN_ALARM_LEAD_2 = 10 * 1000;
+    const planAlarm = { s0: 0, fireAt: 0, fired: true, fireAt2: 0, fired2: true, gaps: [], good: true, order: '', audio: null };
     (function planAlarmLoad() {
       try {
         const o = JSON.parse(localStorage.getItem(PLAN_ALARM_KEY) || 'null');
@@ -1305,6 +1306,9 @@
           planAlarm.s0 = o.s0;
           planAlarm.fireAt = o.fireAt;
           planAlarm.fired = Boolean(o.fired);
+          // 2단계 알람 이전에 저장된 값(fireAt2/fired2 없음)은 5분 전 상태에 맞춰 안전하게 채움
+          planAlarm.fireAt2 = Number.isFinite(o.fireAt2) ? o.fireAt2 : o.s0 - PLAN_ALARM_LEAD_2;
+          planAlarm.fired2 = typeof o.fired2 === 'boolean' ? o.fired2 : Boolean(o.fired);
           planAlarm.gaps = Array.isArray(o.gaps) ? o.gaps.filter((g) => Number.isFinite(g)) : [];
           planAlarm.good = o.good !== false;
           planAlarm.order = typeof o.order === 'string' ? o.order : '';
@@ -1312,10 +1316,11 @@
       } catch (e) {}
     })();
     function planAlarmSave() {
-      try { localStorage.setItem(PLAN_ALARM_KEY, JSON.stringify({ s0: planAlarm.s0, fireAt: planAlarm.fireAt, fired: planAlarm.fired, gaps: planAlarm.gaps, good: planAlarm.good, order: planAlarm.order })); } catch (e) {}
+      try { localStorage.setItem(PLAN_ALARM_KEY, JSON.stringify({ s0: planAlarm.s0, fireAt: planAlarm.fireAt, fired: planAlarm.fired, fireAt2: planAlarm.fireAt2, fired2: planAlarm.fired2, gaps: planAlarm.gaps, good: planAlarm.good, order: planAlarm.order })); } catch (e) {}
     }
     function planAlarmPending() {
-      return !planAlarm.fired && planAlarm.s0 > Date.now();
+      // 5분 전이 울린 뒤에도 10초 전 알람이 남아 있으면 대기 상태(화면 켜짐 유지 등)를 이어 감
+      return (!planAlarm.fired || !planAlarm.fired2) && planAlarm.s0 > Date.now();
     }
     function planAudioCtx() {
       try {
@@ -1367,19 +1372,24 @@
         document.body.appendChild(box);
       } catch (e) {}
     }
-    function planAlarmFire() {
+    function planAlarmFire(stage) {
+      const is10s = stage === '10s';
       const rem = Math.max(0, Math.round((planAlarm.s0 - Date.now()) / 1000));
-      const msg = `검침 시작 ${fmtHMS(planAlarm.s0)} · ${rem >= 60 ? fmtDur(rem) : rem + '초'} 뒤`;
+      const msg = is10s
+        ? `곧 검침 시작 ${fmtHMS(planAlarm.s0)} · ${rem}초 뒤`
+        : `검침 시작 ${fmtHMS(planAlarm.s0)} · ${rem >= 60 ? fmtDur(rem) : rem + '초'} 뒤`;
+      const notiTitle = is10s ? '⏰ 10초 후 검침 시작!' : '⏰ 검침 시작 임박';
+      const notiTag = is10s ? 'plan-alarm-10s' : 'plan-alarm-5m';   // tag를 나눠 5분 전 알림이 떠 있어도 10초 전 알림이 새로 뜸
       planBeep();
-      try { if (navigator.vibrate) navigator.vibrate(300); } catch (e) {}
+      try { if (navigator.vibrate) navigator.vibrate(is10s ? [250, 100, 250] : 300); } catch (e) {}
       planAlarmBanner(msg);
       try {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          const opt = { body: msg, tag: 'plan-alarm', requireInteraction: true, vibrate: [400, 200, 400] };
+          const opt = { body: msg, tag: notiTag, requireInteraction: true, vibrate: is10s ? [250, 100, 250] : [400, 200, 400] };
           const viaSw = navigator.serviceWorker && navigator.serviceWorker.getRegistration
-            ? navigator.serviceWorker.getRegistration().then((reg) => { if (reg) return reg.showNotification('⏰ 검침 시작 임박', opt); throw new Error('no sw'); })
+            ? navigator.serviceWorker.getRegistration().then((reg) => { if (reg) return reg.showNotification(notiTitle, opt); throw new Error('no sw'); })
             : Promise.reject(new Error('no sw'));
-          viaSw.catch(() => { try { new Notification('⏰ 검침 시작 임박', opt); } catch (e) {} });
+          viaSw.catch(() => { try { new Notification(notiTitle, opt); } catch (e) {} });
         }
       } catch (e) {}
     }
@@ -1409,14 +1419,25 @@
       planAlarm.gaps = Array.isArray(gaps) ? gaps : [];
       planAlarm.good = good !== false;
       planAlarm.order = typeof order === 'string' ? order : '';
-      planAlarm.fireAt = Math.max(now, s0 - PLAN_ALARM_LEAD);   // 5분이 안 남았으면 바로 울림
-      planAlarm.fired = false;
+      planAlarm.fireAt = Math.max(now, s0 - PLAN_ALARM_LEAD);
+      planAlarm.fireAt2 = Math.max(now, s0 - PLAN_ALARM_LEAD_2);
+      if (s0 - now <= PLAN_ALARM_LEAD_2) {
+        // 10초 이하로 남았으면 5분 전 알람은 건너뛰고 10초 전(사실상 지금) 알람 한 번만
+        planAlarm.fired = true;
+        planAlarm.fired2 = false;
+      } else {
+        planAlarm.fired = false;
+        planAlarm.fired2 = false;
+      }
       planAlarmSave();
       planWakeSync();
       meterEmit();
     }
     function clearPlanAlarm() {
       planAlarm.fired = true;
+      planAlarm.fired2 = true;
+      planAlarm.fireAt = 0;
+      planAlarm.fireAt2 = 0;
       planAlarm.s0 = 0;
       planAlarm.order = '';
       planAlarm.gaps = [];
@@ -1425,15 +1446,24 @@
       meterEmit();
     }
     setInterval(() => {
-      if (!planAlarm.fired && planAlarm.s0 && Date.now() >= planAlarm.fireAt) {
-        const missed = Date.now() >= planAlarm.s0;   // 페이지가 닫혀 있어서 이미 시작 시각이 지났으면 조용히 폐기
+      const now = Date.now();
+      if (!planAlarm.fired && planAlarm.s0 && now >= planAlarm.fireAt) {
+        const missed = now >= planAlarm.s0 || now >= planAlarm.fireAt2;   // 이미 10초 전 시점까지 지났으면 5분 전 알람은 건너뜀
         planAlarm.fired = true;
         planAlarmSave();
         planWakeSync();
-        if (!missed) planAlarmFire();
+        if (!missed) planAlarmFire('5m');
         meterEmit();
       }
-    }, 1000);
+      if (!planAlarm.fired2 && planAlarm.s0 && now >= planAlarm.fireAt2) {
+        const missed = now >= planAlarm.s0;   // 페이지가 닫혀 있어서 이미 시작 시각이 지났으면 조용히 폐기
+        planAlarm.fired2 = true;
+        planAlarmSave();
+        planWakeSync();
+        if (!missed) planAlarmFire('10s');
+        meterEmit();
+      }
+    }, 500);
 
     // ---- 🔔 정시 소리 알림: 매일 정해진 시각(한국시간)에 '딩동' 소리 (이 페이지가 열려 있을 때) ----
     const DAILY_KEY = 'gumchim_daily_chime_v2';
@@ -1702,7 +1732,7 @@
               </div>
               {alarmOn && (
                 <div className="flex items-center gap-2 rounded-lg bg-blue-50 border border-blue-300 px-2.5 py-1.5 text-[11px] font-extrabold text-blue-900">
-                  <span>🔔 {fmtHMS(planAlarm.s0)} 시작 · {fmtHMS(planAlarm.fireAt)}에 알림</span>
+                  <span>🔔 {fmtHMS(planAlarm.s0)} 시작 · {planAlarm.fired ? `${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림` : `${fmtHMS(planAlarm.fireAt)} (5분 전) · ${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림`}</span>
                   <button type="button" onClick={clearPlanAlarm} className="ml-auto px-2 py-0.5 rounded-lg bg-white border border-blue-300 active:scale-95">취소</button>
                 </div>
               )}
@@ -1714,7 +1744,7 @@
                 /* 🔍 검색했을 때는 검색 결과만 표시 */
                 <div className="rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-2 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-extrabold text-blue-900">🔍 검색 결과 ({orders[0].order} · 가까운 순 최대 6개) · 누르면 5분 전 알림</span>
+                    <span className="text-xs font-extrabold text-blue-900">🔍 검색 결과 ({orders[0].order} · 가까운 순 최대 6개) · 누르면 5분·10초 전 알림</span>
                     <span className="text-[11px] font-bold text-blue-700">
                       대기 {pref.min}~{pref.max}초 · {baseMs === now ? '지금부터 30분' : `${targetStr} 앞뒤 30분`}
                     </span>
@@ -1748,7 +1778,7 @@
               ) : (
                 /* 현재 시각 기준 추천 */
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-500">지금부터 30분 이내 · 가까운 순 · 시간을 누르면 5분 전 알림</div>
+                  <div className="text-[11px] font-bold text-slate-500">지금부터 30분 이내 · 가까운 순 · 시간을 누르면 5분·10초 전 알림</div>
                   {plans.map((c) => planRow(c))}
                 </div>
               )}
