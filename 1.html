@@ -285,7 +285,7 @@
     }
 
     function createInitialWorkspace() {
-      return { version: 5, months: {}, waterByDate: {}, tempByDate: {}, lastAutoBackupDate: '' };
+      return { version: 5, months: {}, waterByDate: {}, tempByDate: {}, dutyLeaves: {}, lastAutoBackupDate: '' };
     }
 
     // =========================================================================
@@ -410,6 +410,17 @@
           }
         });
       }
+      if (cloudDoc.dutyLeaves && typeof cloudDoc.dutyLeaves === 'object') {
+        ws.dutyLeaves = ws.dutyLeaves || {};
+        Object.entries(cloudDoc.dutyLeaves).forEach(([ymd, val]) => {
+          if (!val || typeof val !== 'object') return;
+          const local = ws.dutyLeaves[ymd];
+          const localTs = local && local.updatedAt ? Number(local.updatedAt) : 0;
+          const cloudTs = val.updatedAt ? Number(val.updatedAt) : 0;
+          if (localTs && localTs > cloudTs) return;   // 이 기기에 저장한 값이 더 최신 → 유지
+          ws.dutyLeaves[ymd] = { items: Array.isArray(val.items) ? val.items : [], updatedAt: cloudTs };
+        });
+      }
       if (cloudDoc.meta?.lastAutoBackupDate) {
         ws.lastAutoBackupDate = cloudDoc.meta.lastAutoBackupDate;
       }
@@ -442,6 +453,7 @@
         tempEntries,
         baseEntries,
         monthEndEntries,
+        dutyLeaves: { ...(ws.dutyLeaves || {}) },
         meta: {
           lastAutoBackupDate: ws.lastAutoBackupDate || '',
           updatedAt: Date.now(),
@@ -457,7 +469,7 @@
     // 테스트 페이지(1.html) 상단 배너 표시 (비밀번호 잠금 해제됨)
     // =========================================================================
     // 이번 테스트 버전의 변경점 (배너에 "최근 변경:" 으로 표시). 다음 변경 때 이 한 줄만 고치면 됨.
-    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 정시 소리 기본 꺼짐 · 누른 최적시간 고정 · 완료표 온도 맨 위 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 · 최적시간 순서 버튼 삭제(산업/일반 먼저 모두 표시) · 검색 후보 최대 6개 · 산업 먼저 → 일반 먼저 순 정렬 (12/14) · NAS 이동 버튼 추가 (12/16) · 지연기록 날짜·500건·첫 숫자 기록 (12/17) · 5분·10초 전 2단계 알람 추가 (12/18)';
+    const TEST_CHANGELOG = '이동시간 자유 수정 · 번호 ±1초 보정 버튼 · 정시 소리 기본 꺼짐 · 누른 최적시간 고정 · 완료표 온도 맨 위 · 표시 중 남은 초 · 좌우 스와이프 메뉴 · 말일 07:00 · 식단 확대 시작 · 최적시간 순서 버튼 삭제(산업/일반 먼저 모두 표시) · 검색 후보 최대 6개 · 산업 먼저 → 일반 먼저 순 정렬 (12/14) · NAS 이동 버튼 추가 (12/16) · 지연기록 날짜·500건·첫 숫자 기록 (12/17) · 5분·10초 전 2단계 알람 추가 (12/18) · 당직 캘린더·공휴일·휴가 추가 기능 (12/18)';
 
     function TestGate({ children }) {
       return (
@@ -2826,6 +2838,124 @@
       return '\n\n' + tempRowsByTime(t).map((r) => r.join('\t')).join('\n');
     }
 
+
+    // =========================================================================
+    // 6-1. 📅 당직 캘린더 (4교대 순환 · 대한민국 법정공휴일 · 개인 휴가)
+    // =========================================================================
+    // 4교대 순환: 차주임 → 진과장 → 장과장 → 장주임 (4일 주기 무한 순환, 과거·미래 모두 계산)
+    const DUTY_ROTATION = ['차주임', '진과장', '장과장', '장주임'];
+    const DUTY_ANCHOR_YMD = '2026-12-18';   // 2026-12-18(금) = 차주임
+    const DUTY_WHO_STYLE = {
+      '차주임': 'bg-rose-600 text-white',        // 사용자 본인 강조
+      '진과장': 'bg-blue-600 text-white',
+      '장과장': 'bg-emerald-600 text-white',
+      '장주임': 'bg-amber-400 text-slate-950',
+    };
+    const DUTY_NOTE_TAGS = ['연차', '반차', '대근'];
+    const DUTY_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+    function dutyDateMs(ymd) {
+      const p = String(ymd).split('-').map(Number);
+      return Date.UTC(p[0], p[1] - 1, p[2]);
+    }
+    function dutyPersonFor(ymd) {
+      const diff = Math.round((dutyDateMs(ymd) - dutyDateMs(DUTY_ANCHOR_YMD)) / 86400000);
+      return DUTY_ROTATION[((diff % 4) + 4) % 4];
+    }
+    // 대한민국 관공서 공휴일 (2025~2028)
+    //  출처: 한국천문연구원 월력요항(2025~2027 확정, 2028 잠정)·인사혁신처 발표, 웹 검색 확인(2026-12-18).
+    //  2026년부터 노동절(5/1)·제헌절(7/17)이 관공서 공휴일로 추가됨(대체공휴일 적용).
+    //  2025-01-27 임시공휴일, 2025-06-03 제21대 대통령선거일, 2026-06-03 제9회 지방선거일, 2028-04-12 국회의원선거일 포함.
+    const DUTY_HOLIDAYS = {
+      // ---- 2025 ----
+      '2025-01-01': '신정',
+      '2025-01-27': '임시공휴일',
+      '2025-01-28': '설 연휴',
+      '2025-01-29': '설날',
+      '2025-01-30': '설 연휴',
+      '2025-03-01': '삼일절',
+      '2025-03-03': '대체공휴일',
+      '2025-05-05': '어린이날·부처님',
+      '2025-05-06': '대체공휴일',
+      '2025-06-03': '대통령선거',
+      '2025-06-06': '현충일',
+      '2025-08-15': '광복절',
+      '2025-10-03': '개천절',
+      '2025-10-05': '추석 연휴',
+      '2025-10-06': '추석',
+      '2025-10-07': '추석 연휴',
+      '2025-10-08': '대체공휴일',
+      '2025-10-09': '한글날',
+      '2025-12-25': '성탄절',
+      // ---- 2026 ----
+      '2026-01-01': '신정',
+      '2026-02-16': '설 연휴',
+      '2026-02-17': '설날',
+      '2026-02-18': '설 연휴',
+      '2026-03-01': '삼일절',
+      '2026-03-02': '대체공휴일',
+      '2026-05-01': '노동절',
+      '2026-05-05': '어린이날',
+      '2026-05-24': '부처님오신날',
+      '2026-05-25': '대체공휴일',
+      '2026-06-03': '지방선거',
+      '2026-06-06': '현충일',
+      '2026-07-17': '제헌절',
+      '2026-08-15': '광복절',
+      '2026-08-17': '대체공휴일',
+      '2026-09-24': '추석 연휴',
+      '2026-09-25': '추석',
+      '2026-09-26': '추석 연휴',
+      '2026-10-03': '개천절',
+      '2026-10-05': '대체공휴일',
+      '2026-10-09': '한글날',
+      '2026-12-25': '성탄절',
+      // ---- 2027 ----
+      '2027-01-01': '신정',
+      '2027-02-06': '설 연휴',
+      '2027-02-07': '설날',
+      '2027-02-08': '설 연휴',
+      '2027-02-09': '대체공휴일',
+      '2027-03-01': '삼일절',
+      '2027-05-01': '노동절',
+      '2027-05-03': '대체공휴일',
+      '2027-05-05': '어린이날',
+      '2027-05-13': '부처님오신날',
+      '2027-06-06': '현충일',
+      '2027-07-17': '제헌절',
+      '2027-07-19': '대체공휴일',
+      '2027-08-15': '광복절',
+      '2027-08-16': '대체공휴일',
+      '2027-09-14': '추석 연휴',
+      '2027-09-15': '추석',
+      '2027-09-16': '추석 연휴',
+      '2027-10-03': '개천절',
+      '2027-10-04': '대체공휴일',
+      '2027-10-09': '한글날',
+      '2027-10-11': '대체공휴일',
+      '2027-12-25': '성탄절',
+      '2027-12-27': '대체공휴일',
+      // ---- 2028 (월력요항 발표 전 잠정 자료) ----
+      '2028-01-01': '신정',
+      '2028-01-26': '설 연휴',
+      '2028-01-27': '설날',
+      '2028-01-28': '설 연휴',
+      '2028-03-01': '삼일절',
+      '2028-04-12': '국회의원선거',
+      '2028-05-01': '노동절',
+      '2028-05-02': '부처님오신날',
+      '2028-05-05': '어린이날',
+      '2028-06-06': '현충일',
+      '2028-07-17': '제헌절',
+      '2028-08-15': '광복절',
+      '2028-10-02': '추석 연휴',
+      '2028-10-03': '추석·개천절',
+      '2028-10-04': '추석 연휴',
+      '2028-10-05': '대체공휴일',
+      '2028-10-09': '한글날',
+      '2028-12-25': '성탄절',
+    };
+    function dutyHolidayFor(ymd) { return DUTY_HOLIDAYS[ymd] || ''; }
+
     function App() {
       const initialKst = useMemo(() => getWorkDateParts(), []);
       const defaultSync =
@@ -2925,6 +3055,100 @@
       const fileInputRef = useRef(null);
       const dayStripRef = useRef(null);
 
+      // ---- 📅 당직 캘린더 모달 상태 (4교대 순환 · 공휴일 · 휴가) -------------------
+      const [showDutyModal, setShowDutyModal] = useState(false);
+      const [dutyYm, setDutyYm] = useState(() => getKSTParts().ym);
+      const [dutySelYmd, setDutySelYmd] = useState(() => getKSTParts().ymd);
+      const [dutyWho, setDutyWho] = useState('차주임');
+      const [dutyNote, setDutyNote] = useState('');
+      const dutyTodayYmd = getKSTParts().ymd;
+      const openDutyModal = () => {
+        const k = getKSTParts();
+        setDutyYm(k.ym);
+        setDutySelYmd(k.ymd);
+        setDutyWho('차주임');
+        setDutyNote('');
+        setShowDutyModal(true);
+      };
+      const shiftDutyMonth = (delta) => {
+        const ny = shiftMonth(dutyYm, delta);
+        setDutyYm(ny);
+        setDutySelYmd((prev) => (prev && prev.startsWith(ny) ? prev : `${ny}-01`));
+      };
+      const goDutyToday = () => {
+        const k = getKSTParts();
+        setDutyYm(k.ym);
+        setDutySelYmd(k.ymd);
+      };
+      // 당직 모달이 열려 있는 동안 뒷배경 스크롤 차단 + ESC로 닫기
+      useEffect(() => {
+        if (!showDutyModal) return undefined;
+        const prevOverflow = document.body.style.overflow;
+        const prevOverscroll = document.body.style.overscrollBehavior;
+        document.body.style.overflow = 'hidden';
+        document.body.style.overscrollBehavior = 'contain';
+        const onKey = (e) => { if (e.key === 'Escape') setShowDutyModal(false); };
+        document.addEventListener('keydown', onKey);
+        return () => {
+          document.body.style.overflow = prevOverflow;
+          document.body.style.overscrollBehavior = prevOverscroll;
+          document.removeEventListener('keydown', onKey);
+        };
+      }, [showDutyModal]);
+      const dutyLeavesMap = (workspace && workspace.dutyLeaves) || {};
+      const dutyLeavesFor = (ymd) => {
+        const rec = dutyLeavesMap[ymd];
+        return rec && Array.isArray(rec.items) ? rec.items : [];
+      };
+      // 휴가는 작업공간(workspace.dutyLeaves[ymd] = { items, updatedAt })에 저장한다.
+      //  - localStorage: workspace 저장 효과가 자동 백업
+      //  - RTDB 연동 중: gumchim_workspaces/{code}/dutyLeaves/{ymd} 에 PUT (삭제는 빈 items + 새 updatedAt)
+      const saveDutyLeavesFor = async (ymd, nextItems, noteText) => {
+        const val = { items: nextItems, updatedAt: Date.now() };
+        setWorkspace((prev) => {
+          const updated = { ...prev, dutyLeaves: { ...(prev.dutyLeaves || {}), [ymd]: val } };
+          workspaceRef.current = updated;
+          return updated;
+        });
+        await saveCloudPatch({ dutyLeaves: { [ymd]: val } }, { summaryNote: noteText || '당직 휴가 수정', silent: true });
+      };
+      const handleAddDutyLeave = () => {
+        const ymd = dutySelYmd;
+        if (!ymd) return;
+        const who = String(dutyWho || '').trim();
+        const note = String(dutyNote || '').trim();
+        if (!who) { showToastMsg('휴가 대상자를 선택하거나 직접 입력해 주세요.', 'warn'); return; }
+        const prevItems = dutyLeavesFor(ymd);
+        if (prevItems.some((it) => it.who === who && String(it.note || '') === note)) {
+          showToastMsg('같은 휴가가 이미 등록되어 있습니다.', 'warn');
+          return;
+        }
+        const item = { id: String(Date.now()) + Math.floor(Math.random() * 1000), who, note };
+        saveDutyLeavesFor(ymd, [...prevItems, item], `휴가 추가: ${ymd} ${who}${note ? ' ' + note : ''}`);
+        setDutyNote('');
+        showToastMsg(`${ymd} ${who} 휴가를 추가했습니다.`);
+      };
+      const handleRemoveDutyLeave = (id) => {
+        const ymd = dutySelYmd;
+        const prevItems = dutyLeavesFor(ymd);
+        const target = prevItems.find((it) => it.id === id);
+        saveDutyLeavesFor(ymd, prevItems.filter((it) => it.id !== id), `휴가 삭제: ${ymd} ${target ? target.who : ''}`);
+        showToastMsg(`${ymd} ${target ? target.who : ''} 휴가를 삭제했습니다.`);
+      };
+      const dutyCalCells = useMemo(() => {
+        const [y, m] = dutyYm.split('-').map(Number);
+        const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+        const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const cells = [];
+        for (let i = 0; i < firstDow; i++) cells.push(null);
+        for (let day = 1; day <= total; day++) {
+          const ymd = `${dutyYm}-${String(day).padStart(2, '0')}`;
+          const dow = new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+          cells.push({ day, ymd, dow, person: dutyPersonFor(ymd), holiday: dutyHolidayFor(ymd) });
+        }
+        return cells;
+      }, [dutyYm]);
+
       // ---- 🍱 주간 식단표 모달 열기 ------------------------------------------
       //  열 때마다 ?v=Date.now() 로 menu-meta.json 을 새로 받아 제목을 갱신하고,
       //  이미지도 같은 버전값으로 불러 브라우저 캐시에 예전 식단표가 남지 않게 한다.
@@ -3019,10 +3243,21 @@
             // 가져오는 사이에 저장이 시작됐거나 진행 중이면 옛 데이터로 덮어쓰지 않도록 이번 결과는 버림
             if (saveInFlightRef.current > 0 || lastSaveStartRef.current >= fetchStartedAt) return;
             const kstNow = getKSTParts();
+            const localDutyLeaves = workspaceRef.current.dutyLeaves || {};
+            const pendingDutyLeaves = {};
+            Object.entries(localDutyLeaves).forEach(([ymd, val]) => {
+              const cloudVal = cloudDoc && cloudDoc.dutyLeaves ? cloudDoc.dutyLeaves[ymd] : null;
+              const lts = val && val.updatedAt ? Number(val.updatedAt) : 0;
+              const cts = cloudVal && cloudVal.updatedAt ? Number(cloudVal.updatedAt) : 0;
+              if (lts > cts) pendingDutyLeaves[ymd] = val;   // 오프라인 중 바뀐 휴가 → 서버로 올림
+            });
             const merged = mergeCloudRecordIntoWorkspace(workspaceRef.current, cloudDoc, kstNow.ym);
             isCloudReadyRef.current = true;
             setWorkspace(merged);
             workspaceRef.current = merged;
+            if (Object.keys(pendingDutyLeaves).length > 0) {
+              saveCloudPatch({ dutyLeaves: pendingDutyLeaves }, { summaryNote: '당직 휴가 동기화', silent: true });
+            }
             setSyncStatus('synced');
             if (cloudDoc?.meta?.updatedTimeStr) setLastSyncedAt(cloudDoc.meta.updatedTimeStr);
             if (cloudDoc?.meta?.lastSavedNote) setLastSavedNote(cloudDoc.meta.lastSavedNote);
@@ -3148,6 +3383,17 @@
                 Object.entries(patchObj.monthEndEntries).forEach(([ym, val]) => {
                   requests.push(
                     rtdbFetch(`${baseEndpoint}/monthEndEntries/${ym}.json`, {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(val),
+                    })
+                  );
+                });
+              }
+              if (patchObj.dutyLeaves) {
+                Object.entries(patchObj.dutyLeaves).forEach(([ymd, val]) => {
+                  requests.push(
+                    rtdbFetch(`${baseEndpoint}/dutyLeaves/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -4166,12 +4412,12 @@
               </div>
 
               {/* 모바일: 5개 버튼을 같은 너비·높이로 좌우 끝까지 균등 배치 / sm 이상: 한 줄 우측 정렬 */}
-              <div className="flex w-full items-stretch gap-1 sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 [&>*]:whitespace-nowrap">
+              <div className="flex w-full flex-nowrap items-stretch gap-1 overflow-x-auto no-scrollbar pb-0.5 sm:w-auto sm:flex-wrap sm:items-center sm:justify-end sm:gap-2 sm:overflow-visible sm:pb-0 [&>*]:whitespace-nowrap">
 
                 <button
                   type="button"
                   onClick={() => setShowDeployModal(true)}
-                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg border border-transparent bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-extrabold shadow transition"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg border border-transparent bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-extrabold shadow transition"
                 >
                   🔗 연동
                 </button>
@@ -4180,7 +4426,7 @@
                   <button
                     type="button"
                     onClick={() => fetchCloudWorkspace(false)}
-                    className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
+                    className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
                     title="새로고침"
                   >
                     <span className="sm:hidden">🔄 새로</span>
@@ -4191,7 +4437,7 @@
                 <button
                   type="button"
                   onClick={() => setShowBackupModal(true)}
-                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-violet-500 hover:bg-violet-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-violet-500 hover:bg-violet-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
                   title="백업·복원"
                 >
                   <span className="sm:hidden">🗄️ 백업</span>
@@ -4201,7 +4447,7 @@
                 <button
                   type="button"
                   onClick={openMenuModal}
-                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-orange-500 hover:bg-orange-400 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-orange-500 hover:bg-orange-400 text-white text-[11px] sm:text-xs font-extrabold shadow"
                   title="경남연구원 주간식단표 보기"
                 >
                   <span className="sm:hidden">🍱 식단</span>
@@ -4212,7 +4458,7 @@
                   href={GOOGLE_SHEET_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
                 >
                   <span className="sm:hidden">📗 시트</span>
                   <span className="hidden sm:inline">📗 구글시트</span>
@@ -4221,10 +4467,19 @@
                 <a
                   href={NAS_URL}
                   title="경남회관 NAS로 이동"
-                  className="flex-1 sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-sky-600 hover:bg-sky-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-sky-600 hover:bg-sky-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
                 >
                   📁 NAS
                 </a>
+
+                <button
+                  type="button"
+                  onClick={openDutyModal}
+                  title="4교대 당직 캘린더 · 공휴일 · 휴가 관리"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] sm:text-xs font-extrabold shadow transition"
+                >
+                  📅 당직
+                </button>
               </div>
             </div>
 
@@ -5702,6 +5957,251 @@
                   </p>
                 </div>
               </div>
+              </div>,
+              document.body
+            )}
+
+          {/* 📅 당직 캘린더 모달 (4교대 순환 · 법정공휴일 · 휴가 추가/삭제)
+              식단표 모달과 같은 방식으로 body 포털(z 90)에 띄우고, 모달 밖 배경을 누르면 닫는다. */}
+          {showDutyModal &&
+            ReactDOM.createPortal(
+              <div
+                className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overscroll-none"
+                style={{ zIndex: 90 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="당직 캘린더"
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setShowDutyModal(false);
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+              >
+                <div
+                  className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[94vh] flex flex-col overflow-hidden touch-auto"
+                  onClick={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onTouchEnd={(e) => e.stopPropagation()}
+                >
+                  <div className="px-3 sm:px-5 py-2.5 sm:py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-extrabold truncate">📅 당직 캘린더</h3>
+                      <p className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 truncate">4교대 순환 · 차주임 → 진과장 → 장과장 → 장주임 (4일 주기)</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDutyModal(false)}
+                      className="shrink-0 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-extrabold whitespace-nowrap"
+                    >
+                      ✕ 닫기
+                    </button>
+                  </div>
+
+                  <div className="px-2 sm:px-4 py-2 bg-slate-800 text-white flex items-center justify-between gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => shiftDutyMonth(-1)}
+                      className="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-[11px] sm:text-xs font-extrabold whitespace-nowrap"
+                    >
+                      ◀ 이전달
+                    </button>
+                    <div className="text-sm sm:text-lg font-extrabold font-mono whitespace-nowrap">
+                      {Number(dutyYm.slice(0, 4))}년 {Number(dutyYm.slice(5, 7))}월
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={goDutyToday}
+                        className="px-2 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-[11px] sm:text-xs font-extrabold whitespace-nowrap"
+                      >
+                        오늘
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftDutyMonth(1)}
+                        className="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-[11px] sm:text-xs font-extrabold whitespace-nowrap"
+                      >
+                        다음달 ▶
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto overscroll-contain bg-slate-100 p-2 sm:p-4">
+                    <div className="grid grid-cols-7 gap-0.5 sm:gap-1 mb-1">
+                      {DUTY_WEEKDAYS.map((w, i) => (
+                        <div
+                          key={w}
+                          className={`text-center text-[10px] sm:text-xs font-extrabold py-0.5 ${i === 0 ? 'text-red-600' : i === 6 ? 'text-blue-600' : 'text-slate-600'}`}
+                        >
+                          {w}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
+                      {dutyCalCells.map((c, idx) => {
+                        if (!c) return <div key={`blank-${idx}`} className="min-h-[54px] sm:min-h-[84px]" />;
+                        const isToday = c.ymd === dutyTodayYmd;
+                        const isSel = c.ymd === dutySelYmd;
+                        const isRed = c.dow === 0 || Boolean(c.holiday);
+                        const leaves = dutyLeavesFor(c.ymd);
+                        return (
+                          <button
+                            key={c.ymd}
+                            type="button"
+                            data-duty-date={c.ymd}
+                            onClick={() => setDutySelYmd(c.ymd)}
+                            className={`flex flex-col items-center justify-start min-w-0 min-h-[54px] sm:min-h-[84px] rounded-lg border px-0.5 py-0.5 sm:p-1 text-center transition ${
+                              isSel
+                                ? 'border-rose-500 ring-2 ring-rose-300 bg-rose-50'
+                                : isToday
+                                ? 'border-blue-600 ring-1 ring-blue-400 bg-blue-50'
+                                : c.holiday
+                                ? 'border-slate-200 bg-red-50/60'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                            title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · ' + c.holiday : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
+                          >
+                            <span className={`self-start text-[11px] sm:text-sm font-extrabold leading-none ${isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'}`}>
+                              {c.day}
+                            </span>
+                            <span className={`mt-0.5 max-w-full whitespace-nowrap rounded px-0.5 sm:px-1 text-[9px] sm:text-[11px] font-extrabold leading-tight ${DUTY_WHO_STYLE[c.person] || 'bg-slate-500 text-white'}`}>
+                              {c.person}
+                            </span>
+                            {c.holiday && (
+                              <span className="mt-0.5 text-[7.5px] sm:text-[10px] font-bold leading-[1.1] text-red-500 break-keep">
+                                {c.holiday}
+                              </span>
+                            )}
+                            {leaves.map((it) => (
+                              <span
+                                key={it.id}
+                                className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded px-0.5 text-[8px] sm:text-[10px] font-extrabold leading-tight bg-teal-100 text-teal-800 border border-teal-300"
+                              >
+                                🌴{it.who}
+                              </span>
+                            ))}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(() => {
+                      const ymd = dutySelYmd;
+                      const [sy, sm, sd] = ymd.split('-').map(Number);
+                      const dow = new Date(Date.UTC(sy, sm - 1, sd)).getUTCDay();
+                      const person = dutyPersonFor(ymd);
+                      const holiday = dutyHolidayFor(ymd);
+                      const leaves = dutyLeavesFor(ymd);
+                      return (
+                        <div className="mt-2.5 sm:mt-3 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                              {sy}년 {sm}월 {sd}일 ({DUTY_WEEKDAYS[dow]})
+                            </span>
+                            <span className="text-[11px] sm:text-xs font-bold text-slate-500">당직</span>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[person] || 'bg-slate-500 text-white'}`}>
+                              {person}
+                            </span>
+                            {holiday && (
+                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-red-100 text-red-700 whitespace-nowrap">
+                                🎌 {holiday}
+                              </span>
+                            )}
+                            {ymd === dutyTodayYmd && (
+                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-blue-100 text-blue-700 whitespace-nowrap">
+                                오늘
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-200">
+                            <div className="text-[11px] sm:text-xs font-extrabold text-slate-700">🌴 휴가 추가 / 관리</div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {DUTY_ROTATION.map((name) => (
+                                <button
+                                  key={name}
+                                  type="button"
+                                  onClick={() => setDutyWho(name)}
+                                  className={`px-2 py-1 rounded-lg border text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
+                                    dutyWho === name
+                                      ? DUTY_WHO_STYLE[name] + ' border-transparent ring-2 ring-offset-1 ring-slate-400'
+                                      : 'bg-white border-slate-300 text-slate-600'
+                                  }`}
+                                >
+                                  {name}
+                                </button>
+                              ))}
+                              <input
+                                type="text"
+                                value={dutyWho}
+                                onChange={(e) => setDutyWho(e.target.value)}
+                                placeholder="대상자 직접 입력"
+                                aria-label="휴가 대상자"
+                                className="w-[104px] sm:w-28 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+                              />
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                              {DUTY_NOTE_TAGS.map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => setDutyNote(tag)}
+                                  className={`px-2 py-1 rounded-lg border text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
+                                    dutyNote === tag ? 'bg-teal-600 border-teal-700 text-white' : 'bg-white border-slate-300 text-slate-600'
+                                  }`}
+                                >
+                                  {tag}
+                                </button>
+                              ))}
+                              <input
+                                type="text"
+                                value={dutyNote}
+                                onChange={(e) => setDutyNote(e.target.value)}
+                                placeholder="메모/구분 (예: 연차)"
+                                aria-label="휴가 메모·구분"
+                                className="flex-1 min-w-[108px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={handleAddDutyLeave}
+                                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] sm:text-xs font-extrabold whitespace-nowrap active:scale-95"
+                              >
+                                ➕ 추가
+                              </button>
+                            </div>
+                            <div className="mt-2 space-y-1">
+                              {leaves.length === 0 ? (
+                                <div className="text-[11px] text-slate-400">이 날짜에 등록된 휴가가 없습니다.</div>
+                              ) : (
+                                leaves.map((it) => (
+                                  <div key={it.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1">
+                                    <span className="min-w-0 truncate text-[11px] sm:text-xs font-extrabold text-slate-800">
+                                      🌴 {it.who}{it.note ? ` · ${it.note}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveDutyLeave(it.id)}
+                                      className="shrink-0 px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap"
+                                    >
+                                      삭제
+                                    </button>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    <p className="mt-2 text-center text-[10px] sm:text-[11px] text-slate-500 leading-tight">
+                      휴가는 이 기기에 저장되고, 연동 중이면 서버에도 함께 저장됩니다. 날짜를 누르면 그날의 휴가를 추가·삭제할 수 있어요.
+                    </p>
+                  </div>
+                </div>
               </div>,
               document.body
             )}
