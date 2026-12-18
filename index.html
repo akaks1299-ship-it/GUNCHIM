@@ -3030,6 +3030,11 @@
       '2028-12-25': '성탄절',
     };
     function dutyHolidayFor(ymd) { return DUTY_HOLIDAYS[ymd] || ''; }
+    // 휴가 추가 팝업 기본 대상: 그날 당직자보다 두 순서 뒤(다다음) 사람 — 휴가 대신 당직을 서는 경우가 많아서
+    function defaultDutyLeaveWho(ymd) {
+      const idx = DUTY_ROTATION.indexOf(dutyPersonFor(ymd));
+      return DUTY_ROTATION[((idx + 2) % 4 + 4) % 4];
+    }
 
     function App() {
       const initialKst = useMemo(() => getWorkDateParts(), []);
@@ -3258,7 +3263,7 @@
         const target = ymd || dutySelYmd;
         if (!target) return;
         setDutySelYmd(target);
-        setDutyWho(dutyPersonFor(target));
+        setDutyWho(defaultDutyLeaveWho(target));
         setDutyNote('연차');
         setDutyLeavePopupYmd(target);
       };
