@@ -127,6 +127,27 @@ function pullFromFirebase() {
     if (!tgt) return;
     const { year, month } = tgt;
     const lastDay = new Date(year, month, 0).getDate();
+    if (sh.getName() === '전해12월') {
+      const prevEnd = day[year + '-11-30'];
+      const prevRow = CFG.FIRST_ROW + 1; // 9행 (1일 전일)
+      if (prevEnd) {
+        (prevEnd.ind || []).forEach((v, i) => {
+          if (!isNum_(v)) return;
+          const rng = sh.getRange(prevRow, CFG.COL_IND[i]);
+          if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
+        });
+        (prevEnd.gen || []).forEach((v, i) => {
+          if (!isNum_(v)) return;
+          const rng = sh.getRange(prevRow, CFG.COL_GEN[i]);
+          if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
+        });
+      }
+      const prevWater = water[year + '-12-14'];
+      if (isNum_(prevWater)) {
+        const rng = sh.getRange(prevRow, CFG.COL_WATER);
+        if (rng.getValue() !== Number(prevWater)) rng.setValue(Number(prevWater));
+      }
+    }
     for (let d = 1; d <= lastDay; d++) {
       const e = day[year + '-' + pad_(month) + '-' + pad_(d)];
       if (!e) continue;
