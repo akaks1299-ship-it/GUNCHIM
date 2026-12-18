@@ -3183,6 +3183,8 @@
       const [dutySelYmd, setDutySelYmd] = useState(() => getKSTParts().ymd);
       const [dutyWho, setDutyWho] = useState('차주임');
       const [dutyNote, setDutyNote] = useState('연차');
+      const [dutyLeavePopupYmd, setDutyLeavePopupYmd] = useState('');   // 휴가 추가/관리 팝업이 열린 날짜(비면 닫힘)
+      const dutyTapRef = useRef({ ymd: '', t: 0 });                      // 모바일 더블탭 판정용
       const dutyTodayYmd = getKSTParts().ymd;
       // 달력 그리드 좌우 스와이프로 달 이동 (왼쪽으로 밀면 다음 달, 오른쪽으로 밀면 이전 달)
       const dutySwipeRef = useRef(null);
@@ -3217,6 +3219,8 @@
         setDutySelYmd(k.ymd);
         setDutyWho('차주임');
         setDutyNote('연차');
+        setDutyLeavePopupYmd('');
+        dutyTapRef.current = { ymd: '', t: 0 };
         setShowDutyModal(true);
       };
       const shiftDutyMonth = (delta) => {
@@ -3236,14 +3240,40 @@
         const prevOverscroll = document.body.style.overscrollBehavior;
         document.body.style.overflow = 'hidden';
         document.body.style.overscrollBehavior = 'contain';
-        const onKey = (e) => { if (e.key === 'Escape') setShowDutyModal(false); };
+        const onKey = (e) => {
+          if (e.key !== 'Escape') return;
+          if (dutyLeavePopupYmd) setDutyLeavePopupYmd('');
+          else setShowDutyModal(false);
+        };
         document.addEventListener('keydown', onKey);
         return () => {
           document.body.style.overflow = prevOverflow;
           document.body.style.overscrollBehavior = prevOverscroll;
           document.removeEventListener('keydown', onKey);
         };
-      }, [showDutyModal]);
+      }, [showDutyModal, dutyLeavePopupYmd]);
+      useEffect(() => { if (!showDutyModal) setDutyLeavePopupYmd(''); }, [showDutyModal]);
+      // 휴가 추가/관리 팝업 열기 (기본 대상 = 그날 당직자, 기본 구분 = 연차)
+      const openDutyLeavePopup = (ymd) => {
+        const target = ymd || dutySelYmd;
+        if (!target) return;
+        setDutySelYmd(target);
+        setDutyWho(dutyPersonFor(target));
+        setDutyNote('연차');
+        setDutyLeavePopupYmd(target);
+      };
+      // 날짜 칸 탭: 한 번은 선택, 같은 날짜를 400ms 안에 다시 탭(모바일 더블탭)하면 휴가 팝업
+      const handleDutyCellTap = (ymd) => {
+        const now = Date.now();
+        const last = dutyTapRef.current;
+        setDutySelYmd(ymd);
+        if (last && last.ymd === ymd && now - last.t <= 400) {
+          dutyTapRef.current = { ymd: '', t: 0 };
+          openDutyLeavePopup(ymd);
+          return;
+        }
+        dutyTapRef.current = { ymd, t: now };
+      };
       const dutyLeavesMap = (workspace && workspace.dutyLeaves) || {};
       const dutyLeavesFor = (ymd) => {
         const rec = dutyLeavesMap[ymd];
@@ -3262,23 +3292,27 @@
         await saveCloudPatch({ dutyLeaves: { [ymd]: val } }, { summaryNote: noteText || '당직 휴가 수정', silent: true });
       };
       const handleAddDutyLeave = () => {
-        const ymd = dutySelYmd;
-        if (!ymd) return;
+        const ymd = dutyLeavePopupYmd || dutySelYmd;
+        if (!ymd) return false;
         const who = String(dutyWho || '').trim();
         const note = String(dutyNote || '').trim();
-        if (!who) { showToastMsg('휴가 대상자를 선택하거나 직접 입력해 주세요.', 'warn'); return; }
+        if (!who) { showToastMsg('휴가 대상자를 선택하거나 직접 입력해 주세요.', 'warn'); return false; }
         const prevItems = dutyLeavesFor(ymd);
         if (prevItems.some((it) => it.who === who && String(it.note || '') === note)) {
           showToastMsg('같은 휴가가 이미 등록되어 있습니다.', 'warn');
-          return;
+          return false;
         }
         const item = { id: String(Date.now()) + Math.floor(Math.random() * 1000), who, note };
         saveDutyLeavesFor(ymd, [...prevItems, item], `휴가 추가: ${ymd} ${who}${note ? ' ' + note : ''}`);
         setDutyNote('연차');
         showToastMsg(`${ymd} ${who} 휴가를 추가했습니다.`);
+        return true;
+      };
+      const handleSaveDutyLeaveInPopup = () => {
+        if (handleAddDutyLeave()) setDutyLeavePopupYmd('');
       };
       const handleRemoveDutyLeave = (id) => {
-        const ymd = dutySelYmd;
+        const ymd = dutyLeavePopupYmd || dutySelYmd;
         const prevItems = dutyLeavesFor(ymd);
         const target = prevItems.find((it) => it.id === id);
         saveDutyLeavesFor(ymd, prevItems.filter((it) => it.id !== id), `휴가 삭제: ${ymd} ${target ? target.who : ''}`);
@@ -6225,7 +6259,8 @@
                             key={c.ymd}
                             type="button"
                             data-duty-date={c.ymd}
-                            onClick={() => setDutySelYmd(c.ymd)}
+                            onClick={() => handleDutyCellTap(c.ymd)}
+                            onDoubleClick={(e) => { e.preventDefault(); openDutyLeavePopup(c.ymd); }}
                             className={`relative flex flex-col items-center justify-start min-w-0 h-[92px] sm:h-[116px] overflow-hidden rounded-lg border px-0.5 py-1 sm:p-1.5 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
                           >
@@ -6278,103 +6313,25 @@
                       const holiday = dutyHolidayFor(ymd);
                       const leaves = dutyLeavesFor(ymd);
                       return (
-                        <div className="mt-2.5 sm:mt-3 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="text-xs sm:text-sm font-extrabold text-slate-900">
-                              {sy}년 {sm}월 {sd}일 ({DUTY_WEEKDAYS[dow]})
-                            </span>
-                            <span className="text-[11px] sm:text-xs font-bold text-slate-500">당직</span>
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[person] || 'bg-slate-500 text-white'}`}>
-                              {person}
-                            </span>
-                            {holiday && (
-                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-rose-100 border border-rose-300 text-rose-700 whitespace-nowrap">
-                                🎌 {holiday}
+                        <div className="mt-2 sm:mt-3 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2">
+                          <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] sm:text-xs font-extrabold text-slate-800">
+                            <span>{sy}년 {sm}월 {sd}일 ({DUTY_WEEKDAYS[dow]})</span>
+                            <span className={`rounded px-1.5 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[person] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{person}</span>
+                            {holiday && <span className="rounded bg-rose-100 border border-rose-300 text-rose-700 px-1.5 py-0.5 whitespace-nowrap">{holiday}</span>}
+                            {ymd === dutyTodayYmd && <span className="rounded bg-blue-100 border border-blue-300 text-blue-800 px-1.5 py-0.5 whitespace-nowrap">오늘</span>}
+                            {leaves.map((it) => (
+                              <span key={it.id} className={`rounded px-1.5 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>
+                                {it.note ? `${it.note}·${it.who}` : `휴가·${it.who}`}
                               </span>
-                            )}
-                            {ymd === dutyTodayYmd && (
-                              <span className="rounded px-1.5 py-0.5 text-[10px] sm:text-xs font-extrabold bg-blue-100 text-blue-700 whitespace-nowrap">
-                                오늘
-                              </span>
-                            )}
+                            ))}
                           </div>
-
-                          <div className="mt-2.5 pt-2.5 border-t border-slate-200">
-                            <div className="text-[11px] sm:text-xs font-extrabold text-slate-700">🌴 휴가 추가 / 관리</div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                              {DUTY_LEAVE_TARGETS.map((name) => (
-                                <button
-                                  key={name}
-                                  type="button"
-                                  onClick={() => setDutyWho(name)}
-                                  className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
-                                    dutyWho === name
-                                      ? DUTY_WHO_STYLE[name] + ' ring-2 ring-offset-1 ring-slate-400'
-                                      : 'bg-white border border-slate-300 text-slate-600'
-                                  }`}
-                                >
-                                  {name}
-                                </button>
-                              ))}
-                              <input
-                                type="text"
-                                value={dutyWho}
-                                onChange={(e) => setDutyWho(e.target.value)}
-                                placeholder="대상자 직접 입력"
-                                aria-label="휴가 대상자"
-                                className="w-[104px] sm:w-28 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
-                              />
-                            </div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                              {DUTY_NOTE_TAGS.map((tag) => (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  onClick={() => setDutyNote(tag)}
-                                  className={`px-2 py-1 rounded-lg border text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
-                                    dutyNote === tag ? 'bg-teal-600 border-teal-700 text-white' : 'bg-white border-slate-300 text-slate-600'
-                                  }`}
-                                >
-                                  {tag}
-                                </button>
-                              ))}
-                              <input
-                                type="text"
-                                value={dutyNote}
-                                onChange={(e) => setDutyNote(e.target.value)}
-                                placeholder="메모/구분 (예: 연차)"
-                                aria-label="휴가 메모·구분"
-                                className="flex-1 min-w-[108px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
-                              />
-                              <button
-                                type="button"
-                                onClick={handleAddDutyLeave}
-                                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] sm:text-xs font-extrabold whitespace-nowrap active:scale-95"
-                              >
-                                ➕ 추가
-                              </button>
-                            </div>
-                            <div className="mt-2 space-y-1">
-                              {leaves.length === 0 ? (
-                                <div className="text-[11px] text-slate-400">이 날짜에 등록된 휴가가 없습니다.</div>
-                              ) : (
-                                leaves.map((it) => (
-                                  <div key={it.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1">
-                                    <span className="min-w-0 truncate text-[11px] sm:text-xs font-extrabold text-slate-800">
-                                      🌴 {it.who}{it.note ? ` · ${it.note}` : ''}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveDutyLeave(it.id)}
-                                      className="shrink-0 px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap"
-                                    >
-                                      삭제
-                                    </button>
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openDutyLeavePopup(ymd)}
+                            className="shrink-0 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 text-[11px] sm:text-xs font-extrabold whitespace-nowrap"
+                          >
+                            🌴 휴가 추가
+                          </button>
                         </div>
                       );
                     })()}
@@ -6419,11 +6376,166 @@
                       );
                     })()}
                     <p className="mt-2 text-center text-[10px] sm:text-[11px] text-slate-500 leading-tight">
-                      휴가는 이 기기에 저장되고, 연동 중이면 서버에도 함께 저장됩니다. 날짜를 누르면 그날의 휴가를 추가·삭제할 수 있어요.
+                      휴가는 이 기기에 저장되고, 연동 중이면 서버에도 함께 저장됩니다. 날짜를 두 번 탭(더블클릭)하면 휴가를 바로 추가·관리할 수 있어요.
                     </p>
                   </div>
                 </div>
               </div>,
+              document.body
+            )}
+
+          {/* 📅 날짜 칸 더블클릭·더블탭 → 휴가 추가/관리 팝업 (당직 캘린더 위에 z 100으로 뜸) */}
+          {dutyLeavePopupYmd &&
+            ReactDOM.createPortal(
+              (() => {
+                const ymd = dutyLeavePopupYmd;
+                const [py, pm, pd] = ymd.split('-').map(Number);
+                const pDow = new Date(Date.UTC(py, pm - 1, pd)).getUTCDay();
+                const pPerson = dutyPersonFor(ymd);
+                const pHoliday = dutyHolidayFor(ymd);
+                const pLeaves = dutyLeavesFor(ymd);
+                return (
+                  <div
+                    className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-3 overscroll-none"
+                    style={{ zIndex: 100 }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="휴가 추가·관리"
+                    onClick={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDutyLeavePopupYmd('');
+                    }}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onTouchMove={(e) => e.stopPropagation()}
+                    onTouchEnd={(e) => e.stopPropagation()}
+                  >
+                    <div
+                      className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm max-h-[90vh] overflow-y-auto p-3 sm:p-4"
+                      onClick={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onTouchEnd={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm sm:text-base font-extrabold text-slate-900">🌴 휴가 추가 / 관리</h4>
+                        <button
+                          type="button"
+                          onClick={() => setDutyLeavePopupYmd('')}
+                          className="shrink-0 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] sm:text-xs font-extrabold text-slate-700 whitespace-nowrap"
+                        >
+                          ✕ 닫기
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] sm:text-xs font-extrabold text-slate-700">
+                        <span>{py}년 {pm}월 {pd}일 ({DUTY_WEEKDAYS[pDow]})</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="text-slate-500">당직</span>
+                        <span className={`rounded px-1.5 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[pPerson] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{pPerson}</span>
+                        {pHoliday && <span className="rounded bg-rose-100 border border-rose-300 text-rose-700 px-1.5 py-0.5 whitespace-nowrap">🎌 {pHoliday}</span>}
+                        {ymd === dutyTodayYmd && <span className="rounded bg-blue-100 border border-blue-300 text-blue-800 px-1.5 py-0.5 whitespace-nowrap">오늘</span>}
+                      </div>
+
+                      <div className="mt-3">
+                        <div className="text-[11px] font-extrabold text-slate-500">대상자</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {DUTY_LEAVE_TARGETS.map((name) => (
+                            <button
+                              key={name}
+                              type="button"
+                              onClick={() => setDutyWho(name)}
+                              className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
+                                dutyWho === name
+                                  ? DUTY_WHO_STYLE[name] + ' ring-2 ring-offset-1 ring-slate-400'
+                                  : 'bg-white border border-slate-300 text-slate-600'
+                              }`}
+                            >
+                              {name}
+                            </button>
+                          ))}
+                          <input
+                            type="text"
+                            value={dutyWho}
+                            onChange={(e) => setDutyWho(e.target.value)}
+                            placeholder="직접 입력"
+                            aria-label="휴가 대상자"
+                            className="w-[92px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-400"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5">
+                        <div className="text-[11px] font-extrabold text-slate-500">구분</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {DUTY_NOTE_TAGS.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setDutyNote(tag)}
+                              className={`px-2 py-1 rounded-lg border text-[11px] sm:text-xs font-extrabold active:scale-95 whitespace-nowrap ${
+                                dutyNote === tag ? 'bg-teal-100 border-teal-300 text-teal-800' : 'bg-white border-slate-300 text-slate-600'
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                          <input
+                            type="text"
+                            value={dutyNote}
+                            onChange={(e) => setDutyNote(e.target.value)}
+                            placeholder="메모/구분"
+                            aria-label="휴가 메모·구분"
+                            className="flex-1 min-w-[92px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-400"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-3">
+                        <div className="text-[11px] font-extrabold text-slate-500">등록된 휴가</div>
+                        <div className="mt-1 space-y-1">
+                          {pLeaves.length === 0 ? (
+                            <div className="text-[11px] text-slate-400">이 날짜에 등록된 휴가가 없습니다.</div>
+                          ) : (
+                            pLeaves.map((it) => (
+                              <div key={it.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1">
+                                <span className="min-w-0 truncate text-[11px] sm:text-xs font-extrabold text-slate-800">
+                                  <span className={`inline-block rounded px-1.5 py-0.5 mr-1 ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{it.who}</span>
+                                  {it.note || ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveDutyLeave(it.id)}
+                                  className="shrink-0 px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap"
+                                >
+                                  삭제
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDutyLeavePopupYmd('')}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-700"
+                        >
+                          닫기
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveDutyLeaveInPopup}
+                          className="px-3 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-400 text-xs font-extrabold text-white"
+                        >
+                          ➕ 저장
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })(),
               document.body
             )}
 
