@@ -2913,8 +2913,10 @@
       '진과장': 'bg-blue-600 text-white',
       '장과장': 'bg-emerald-600 text-white',
       '장주임': 'bg-amber-400 text-slate-950',
+      '소장': 'bg-violet-600 text-white',   // 휴가 대상 전용 (당직 로테이션에는 없음)
     };
-    const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산' };   // 달력 칸에는 한 글자로 크게
+    const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산', '소장': '소' };   // 달력 칸에는 한 글자로 크게
+    const DUTY_LEAVE_TARGETS = ['차주임', '진과장', '장과장', '장주임', '소장'];   // 휴가 대상 버튼 (당직 4교대 + 소장)
     const DUTY_NOTE_TAGS = ['연차', '오전', '오후', '공가'];
     const DUTY_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
     function dutyDateMs(ymd) {
@@ -6163,47 +6165,63 @@
 
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
                       {dutyCalCells.map((c, idx) => {
-                        if (!c) return <div key={`blank-${idx}`} className="h-[78px] sm:h-[96px] rounded-lg bg-slate-200/40" />;
+                        if (!c) return <div key={`blank-${idx}`} className="h-[92px] sm:h-[116px] rounded-lg bg-slate-200/40" />;
                         const isToday = c.ymd === dutyTodayYmd;
                         const isSel = c.ymd === dutySelYmd;
-                        const isRed = c.dow === 0 || Boolean(c.holiday);
+                        const isHoliday = Boolean(c.holiday);
+                        const isRed = c.dow === 0 || isHoliday;
                         const leaves = dutyLeavesFor(c.ymd);
+                        // 색 구분: 오늘 = 파랑, 법정공휴일 = 장미빛 빨강, 선택 = 남보라 외곽선(shadow)
+                        const cellColor = isToday
+                          ? 'border-blue-600 bg-sky-50 ring-2 ring-blue-600'
+                          : isHoliday
+                          ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-200'
+                          : 'border-slate-200 bg-white';
                         return (
                           <button
                             key={c.ymd}
                             type="button"
                             data-duty-date={c.ymd}
                             onClick={() => setDutySelYmd(c.ymd)}
-                            className={`flex flex-col items-center justify-start min-w-0 h-[78px] sm:h-[96px] overflow-hidden rounded-lg border px-0.5 py-0.5 sm:p-1 text-center transition ${
-                              isSel
-                                ? 'border-rose-500 ring-2 ring-rose-300 bg-rose-50'
-                                : isToday
-                                ? 'border-blue-600 ring-1 ring-blue-400 bg-blue-50'
-                                : c.holiday
-                                ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-200'
-                                : 'border-slate-200 bg-white'
-                            }`}
-                            title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · ' + c.holiday : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
+                            className={`relative flex flex-col items-center justify-start min-w-0 h-[92px] sm:h-[116px] overflow-hidden rounded-lg border px-0.5 py-1 sm:p-1.5 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#6366f1]' : ''}`}
+                            title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
                           >
-                            <span className={`self-start text-[11px] sm:text-sm font-extrabold leading-none ${isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'}`}>
-                              {c.day}
-                            </span>
+                            {isToday ? (
+                              <span className="self-start inline-flex items-center justify-center min-w-[18px] h-[18px] sm:min-w-[24px] sm:h-[24px] px-1 rounded-full bg-blue-600 text-white text-[10px] sm:text-sm font-black leading-none">
+                                {c.day}
+                              </span>
+                            ) : (
+                              <span className={`self-start text-[11px] sm:text-sm font-extrabold leading-none ${isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'}`}>
+                                {c.day}
+                              </span>
+                            )}
+                            {isToday && (
+                              <span className="absolute top-0.5 right-0.5 rounded bg-blue-600 px-0.5 sm:px-1 text-[7px] sm:text-[9px] font-extrabold leading-tight text-white">
+                                오늘
+                              </span>
+                            )}
                             <span className={`mt-0.5 inline-flex items-center justify-center w-6 h-6 sm:w-8 sm:h-8 rounded-full text-[14px] sm:text-lg font-black leading-none ${DUTY_WHO_STYLE[c.person] || 'bg-slate-500 text-white'}`}>
                               {DUTY_SHORT[c.person] || c.person}
                             </span>
                             {c.holiday && (
-                              <span className="mt-0.5 max-w-full rounded bg-rose-500 px-0.5 sm:px-1 text-[7.5px] sm:text-[10px] font-extrabold leading-[1.15] text-white break-keep">
+                              <span className="mt-0.5 max-w-full rounded bg-rose-500 px-0.5 sm:px-1 text-[8px] sm:text-[10px] font-extrabold leading-[1.15] text-white break-keep">
                                 {c.holiday}
                               </span>
                             )}
-                            {leaves.map((it) => (
-                              <span
-                                key={it.id}
-                                className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded px-0.5 text-[8px] sm:text-[10px] font-extrabold leading-tight bg-teal-100 text-teal-800 border border-teal-300"
-                              >
-                                🌴{it.who}
-                              </span>
-                            ))}
+                            {leaves.map((it) => {
+                              const lNote = String(it.note || '').trim();
+                              const lShort = DUTY_SHORT[it.who] || it.who;
+                              return (
+                                <span
+                                  key={it.id}
+                                  title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
+                                  className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-emerald-600 px-1 py-0.5 text-[10px] sm:text-[12px] font-extrabold leading-none text-white border border-emerald-800 shadow-sm"
+                                >
+                                  <span className="sm:hidden">{lNote ? `${lNote}·${lShort}` : `휴가·${lShort}`}</span>
+                                  <span className="hidden sm:inline">{lNote ? `${lNote}·${it.who}` : `휴가·${it.who}`}</span>
+                                </span>
+                              );
+                            })}
                           </button>
                         );
                       })}
@@ -6241,7 +6259,7 @@
                           <div className="mt-2.5 pt-2.5 border-t border-slate-200">
                             <div className="text-[11px] sm:text-xs font-extrabold text-slate-700">🌴 휴가 추가 / 관리</div>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                              {DUTY_ROTATION.map((name) => (
+                              {DUTY_LEAVE_TARGETS.map((name) => (
                                 <button
                                   key={name}
                                   type="button"
