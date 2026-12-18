@@ -6215,10 +6215,9 @@
                                 <span
                                   key={it.id}
                                   title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
-                                  className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-emerald-600 px-1 py-0.5 text-[10px] sm:text-[12px] font-extrabold leading-none text-white border border-emerald-800 shadow-sm"
+                                  className="mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-emerald-600 px-1 py-0.5 text-[10px] sm:text-[13px] font-extrabold leading-none text-white border border-emerald-800 shadow-sm"
                                 >
-                                  <span className="sm:hidden">{lNote ? `${lNote}·${lShort}` : `휴가·${lShort}`}</span>
-                                  <span className="hidden sm:inline">{lNote ? `${lNote}·${it.who}` : `휴가·${it.who}`}</span>
+                                  {lNote ? `${lNote}·${lShort}` : `휴가·${lShort}`}
                                 </span>
                               );
                             })}
