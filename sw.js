@@ -1,11 +1,11 @@
 /* GUNCHIM 검침앱 Service Worker
  * - 외부 도메인(Firebase RTDB·Auth, Google 로그인, CDN, 폰트) 요청은 절대 가로채지 않는다.
- * - 같은 오리진의 HTML(index.html, 1.html)과 식단표(menu-latest.png, menu-meta.json)는
+ * - 같은 오리진의 HTML(index.html)과 식단표(menu-latest.png, menu-meta.json)는
  *   네트워크 우선 → 앱 업데이트·매주 바뀌는 식단이 항상 최신으로 뜨고, 오프라인일 때만 캐시 폴백.
  * - 아이콘·매니페스트 같은 정적 자원은 캐시 우선(백그라운드 갱신).
  * 캐시 이름을 바꾸면 예전 캐시는 activate에서 자동 삭제된다.
  */
-const CACHE_NAME = 'gunchim-pwa-v2';
+const CACHE_NAME = 'gunchim-pwa-v3';
 
 const CORE_ASSETS = [
   './',
