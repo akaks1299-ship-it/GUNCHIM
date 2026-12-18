@@ -3234,7 +3234,7 @@
         e.stopPropagation();
         const ts = e.touches || [];
         if (ts.length !== 1) { dutySwipeRef.current = null; return; }
-        dutySwipeRef.current = { x: ts[0].clientX, y: ts[0].clientY, horizDrag: false };
+        dutySwipeRef.current = { x: ts[0].clientX, y: ts[0].clientY, horizDrag: false, moved: false };
       };
       const onDutyTouchMove = (e) => {
         e.stopPropagation();
@@ -3245,6 +3245,8 @@
         const dy = t.clientY - st.y;
         // 가로로 꽤 움직인 드래그(스와이프 시도)는 탭이 아닌 것으로 표시
         if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.5) st.horizDrag = true;
+        // 위아래 스크롤 등 22px 넘게 움직인 손가락도 탭이 아닌 것으로 표시
+        if (Math.abs(dx) >= 22 || Math.abs(dy) >= 22) st.moved = true;
       };
       const onDutyTouchEnd = (e) => {
         e.stopPropagation();
@@ -3266,8 +3268,8 @@
           else shiftDutyMonth(-1);          // 왼쪽 → 오른쪽: 이전 달
           return;
         }
-        // 짧은 수평 드래그(예: 55px)도 탭이 아니라 스와이프 시도로 보고 팝업을 열지 않는다
-        if (st.horizDrag || (absDx >= 24 && absDx > absDy * 1.5)) {
+        // 짧은 수평 드래그(예: 55px)나 스크롤 동작 후의 클릭도 탭이 아니므로 팝업을 열지 않는다
+        if (st.horizDrag || st.moved || (absDx >= 24 && absDx > absDy * 1.5)) {
           dutySwipeBlockClickUntilRef.current = Date.now() + 400;
         }
       };
