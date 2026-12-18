@@ -2914,7 +2914,8 @@
       '장과장': 'bg-emerald-600 text-white',
       '장주임': 'bg-amber-400 text-slate-950',
     };
-    const DUTY_NOTE_TAGS = ['연차', '반차', '대근'];
+    const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산' };   // 달력 칸에는 한 글자로 크게
+    const DUTY_NOTE_TAGS = ['연차', '오전', '오후', '공가'];
     const DUTY_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
     function dutyDateMs(ymd) {
       const p = String(ymd).split('-').map(Number);
@@ -3170,14 +3171,14 @@
       const [dutyYm, setDutyYm] = useState(() => getKSTParts().ym);
       const [dutySelYmd, setDutySelYmd] = useState(() => getKSTParts().ymd);
       const [dutyWho, setDutyWho] = useState('차주임');
-      const [dutyNote, setDutyNote] = useState('');
+      const [dutyNote, setDutyNote] = useState('연차');
       const dutyTodayYmd = getKSTParts().ymd;
       const openDutyModal = () => {
         const k = getKSTParts();
         setDutyYm(k.ym);
         setDutySelYmd(k.ymd);
         setDutyWho('차주임');
-        setDutyNote('');
+        setDutyNote('연차');
         setShowDutyModal(true);
       };
       const shiftDutyMonth = (delta) => {
@@ -3235,7 +3236,7 @@
         }
         const item = { id: String(Date.now()) + Math.floor(Math.random() * 1000), who, note };
         saveDutyLeavesFor(ymd, [...prevItems, item], `휴가 추가: ${ymd} ${who}${note ? ' ' + note : ''}`);
-        setDutyNote('');
+        setDutyNote('연차');
         showToastMsg(`${ymd} ${who} 휴가를 추가했습니다.`);
       };
       const handleRemoveDutyLeave = (id) => {
@@ -6140,6 +6141,14 @@
                   </div>
 
                   <div className="flex-1 overflow-y-auto overscroll-contain bg-slate-100 p-2 sm:p-4">
+                    <div className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg bg-white border border-slate-200 px-2 py-1.5 text-[10px] sm:text-xs font-extrabold text-slate-600">
+                      {DUTY_ROTATION.map((name) => (
+                        <span key={name} className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-black leading-none ${DUTY_WHO_STYLE[name]}`}>{DUTY_SHORT[name]}</span>
+                          <span>{name}</span>
+                        </span>
+                      ))}
+                    </div>
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1 mb-1">
                       {DUTY_WEEKDAYS.map((w, i) => (
                         <div
@@ -6170,7 +6179,7 @@
                                 : isToday
                                 ? 'border-blue-600 ring-1 ring-blue-400 bg-blue-50'
                                 : c.holiday
-                                ? 'border-slate-200 bg-red-50/60'
+                                ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-200'
                                 : 'border-slate-200 bg-white'
                             }`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · ' + c.holiday : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + l.note + ')' : '')).join(', ') : ''}`}
@@ -6178,11 +6187,11 @@
                             <span className={`self-start text-[11px] sm:text-sm font-extrabold leading-none ${isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'}`}>
                               {c.day}
                             </span>
-                            <span className={`mt-0.5 max-w-full whitespace-nowrap rounded px-0.5 sm:px-1 text-[9px] sm:text-[11px] font-extrabold leading-tight ${DUTY_WHO_STYLE[c.person] || 'bg-slate-500 text-white'}`}>
-                              {c.person}
+                            <span className={`mt-0.5 inline-flex items-center justify-center w-6 h-6 sm:w-8 sm:h-8 rounded-full text-[14px] sm:text-lg font-black leading-none ${DUTY_WHO_STYLE[c.person] || 'bg-slate-500 text-white'}`}>
+                              {DUTY_SHORT[c.person] || c.person}
                             </span>
                             {c.holiday && (
-                              <span className="mt-0.5 text-[7.5px] sm:text-[10px] font-bold leading-[1.1] text-red-500 break-keep">
+                              <span className="mt-0.5 max-w-full rounded bg-rose-500 px-0.5 sm:px-1 text-[7.5px] sm:text-[10px] font-extrabold leading-[1.15] text-white break-keep">
                                 {c.holiday}
                               </span>
                             )}
@@ -6303,6 +6312,46 @@
                                 ))
                               )}
                             </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    {(() => {
+                      const [yy, mm] = dutyYm.split('-').map(Number);
+                      const lastDay = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+                      const lastYmd = `${dutyYm}-${String(lastDay).padStart(2, '0')}`;
+                      const lastDow = new Date(Date.UTC(yy, mm - 1, lastDay)).getUTCDay();
+                      const lastPerson = dutyPersonFor(lastYmd);
+                      const monthHolidays = Object.keys(DUTY_HOLIDAYS)
+                        .filter((d) => d.startsWith(dutyYm + '-'))
+                        .sort()
+                        .map((d) => {
+                          const [hy, hm, hd] = d.split('-').map(Number);
+                          const hDow = new Date(Date.UTC(hy, hm - 1, hd)).getUTCDay();
+                          return { ymd: d, mm: hm, dd: hd, dow: DUTY_WEEKDAYS[hDow], name: DUTY_HOLIDAYS[d], person: dutyPersonFor(d) };
+                        });
+                      return (
+                        <div className="mt-2.5 sm:mt-3 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
+                          <div className="text-[11px] sm:text-xs font-extrabold text-slate-700">📌 이번 달 요약</div>
+                          <div className="mt-1.5 text-[11px] sm:text-xs font-bold text-slate-800 flex flex-wrap items-center gap-1">
+                            <span className="text-slate-500">말일 검침자 ({mm}/{lastDay} {DUTY_WEEKDAYS[lastDow]}):</span>
+                            <span className={`rounded px-1.5 py-0.5 font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[lastPerson] || 'bg-slate-500 text-white'}`}>{lastPerson}</span>
+                          </div>
+                          <div className="mt-1.5 text-[11px] sm:text-xs font-bold text-slate-800">
+                            <span className="text-slate-500">법정공휴일 당직자:</span>
+                            {monthHolidays.length === 0 ? (
+                              <span className="ml-1 text-slate-500">없음</span>
+                            ) : (
+                              <div className="mt-1 space-y-1">
+                                {monthHolidays.map((h) => (
+                                  <div key={h.ymd} className="flex flex-wrap items-center gap-1">
+                                    <span className="rounded bg-rose-500 px-1.5 py-0.5 text-[10px] sm:text-[11px] font-extrabold text-white whitespace-nowrap">{h.mm}/{h.dd}({h.dow}) {h.name}</span>
+                                    <span className="text-slate-400">·</span>
+                                    <span className={`rounded px-1.5 py-0.5 text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[h.person] || 'bg-slate-500 text-white'}`}>{h.person}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
