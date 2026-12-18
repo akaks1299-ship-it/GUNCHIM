@@ -8,7 +8,7 @@ const CFG = {
   SPREADSHEET_ID: '1mnKuQHcOwwSR_cEY-vcRpGhhzWHWAPBYk2KDzJh58fs',
   RTDB_URL: 'https://gumnamgunchim-default-rtdb.firebaseio.com',
   SYNC_CODE: 'gumchim-2026',
-  YEAR: 2026,
+  YEAR: 2027,
   FIRST_ROW: 8,        // 1일 블록의 '금일' 행 번호
   BLOCK: 5,            // 일자 한 블록의 행 수 (금일/전일/오늘사용량/월사용량/빈줄)
   COL_IND: [3, 4, 5],  // C, D, E
