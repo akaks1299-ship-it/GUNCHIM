@@ -2905,8 +2905,10 @@
     // =========================================================================
     // 6-1. 📅 당직 캘린더 (4교대 순환 · 대한민국 법정공휴일 · 개인 휴가)
     // =========================================================================
-    // 4교대 순환: 차주임 → 진과장 → 장과장 → 장주임 (4일 주기 무한 순환, 과거·미래 모두 계산)
-    const DUTY_ROTATION = ['차주임', '진과장', '장과장', '장주임'];
+    // 4교대 실제 순환(4일 주기 무한 순환, 과거·미래 모두 계산): 차주임 → 진과장 → 장과장 → 장주임
+    const DUTY_CYCLE = ['차주임', '진과장', '장과장', '장주임'];
+    // 화면 표시 순서: 진 → 장 → 산 → 차
+    const DUTY_ROTATION = ['진과장', '장과장', '장주임', '차주임'];
     const DUTY_ANCHOR_YMD = '2026-12-18';   // 2026-12-18(금) = 차주임
     // 사람별 고유 색 (파스텔 톤) — 달력 당직 배지·휴가 배지·선택 패널·요약이 모두 같은 색을 쓴다
     const DUTY_WHO_STYLE = {
@@ -2925,7 +2927,7 @@
       '소장': 'text-teal-600',
     };
     const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산', '소장': '소' };   // 달력 칸에는 한 글자로 크게
-    const DUTY_LEAVE_TARGETS = ['차주임', '진과장', '장과장', '장주임', '소장'];   // 휴가 대상 버튼 (당직 4교대 + 소장)
+    const DUTY_LEAVE_TARGETS = [...DUTY_ROTATION, '소장'];   // 휴가 대상 버튼 (진 → 장 → 산 → 차 → 소장)
     const DUTY_NOTE_TAGS = ['연차', '오전', '오후', '공가'];
     const DUTY_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
     function dutyDateMs(ymd) {
@@ -2934,7 +2936,7 @@
     }
     function dutyPersonFor(ymd) {
       const diff = Math.round((dutyDateMs(ymd) - dutyDateMs(DUTY_ANCHOR_YMD)) / 86400000);
-      return DUTY_ROTATION[((diff % 4) + 4) % 4];
+      return DUTY_CYCLE[((diff % 4) + 4) % 4];
     }
     // 대한민국 관공서 공휴일 (2025~2028)
     //  출처: 한국천문연구원 월력요항(2025~2027 확정, 2028 잠정)·인사혁신처 발표, 웹 검색 확인(2026-12-18).
@@ -3032,8 +3034,8 @@
     function dutyHolidayFor(ymd) { return DUTY_HOLIDAYS[ymd] || ''; }
     // 휴가 추가 팝업 기본 대상: 그날 당직자보다 두 순서 뒤(다다음) 사람 — 휴가 대신 당직을 서는 경우가 많아서
     function defaultDutyLeaveWho(ymd) {
-      const idx = DUTY_ROTATION.indexOf(dutyPersonFor(ymd));
-      return DUTY_ROTATION[((idx + 2) % 4 + 4) % 4];
+      const idx = DUTY_CYCLE.indexOf(dutyPersonFor(ymd));
+      return DUTY_CYCLE[((idx + 2) % 4 + 4) % 4];
     }
 
     function App() {
@@ -6178,7 +6180,7 @@
                   <div className="px-3 sm:px-5 py-2.5 sm:py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
                       <h3 className="text-base sm:text-lg font-extrabold truncate">📅 당직 캘린더</h3>
-                      <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">4교대 순환 · 차주임 → 진과장 → 장과장 → 장주임 (4일 주기)</p>
+                      <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">4교대 순환 · 진과장 → 장과장 → 장주임 → 차주임 (4일 주기 · 2026-12-18 기준 차주임)</p>
                     </div>
                     <button
                       type="button"
