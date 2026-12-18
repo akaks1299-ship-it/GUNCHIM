@@ -4675,7 +4675,7 @@
                     type="button"
                     onClick={handleInstallClick}
                     title="홈 화면·앱 서랍에 설치해 앱처럼 실행"
-                    className="shrink-0 ml-0.5 sm:ml-1 flex items-center justify-center h-7 px-1.5 sm:px-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-[10px] sm:text-[11px] font-extrabold shadow"
+                    className="shrink-0 ml-0.5 sm:ml-1 flex items-center justify-center h-7 px-1.5 sm:px-2 rounded-lg border border-emerald-500/50 hover:border-emerald-400/80 bg-slate-800/90 hover:bg-slate-700 active:scale-95 text-emerald-200 text-[10px] sm:text-[11px] font-extrabold shadow-sm transition"
                   >
                     📲 설치
                   </button>
@@ -4688,7 +4688,7 @@
                 <button
                   type="button"
                   onClick={() => setShowDeployModal(true)}
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg border border-transparent bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-extrabold shadow transition"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                 >
                   🔗 연동
                 </button>
@@ -4696,7 +4696,7 @@
                 <button
                   type="button"
                   onClick={() => setShowBackupModal(true)}
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-violet-500 hover:bg-violet-400 border border-transparent text-white text-[11px] sm:text-xs font-extrabold shadow transition"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                   title="백업·복원"
                 >
                   <span className="sm:hidden">🗄️ 백업</span>
@@ -4706,7 +4706,7 @@
                 <button
                   type="button"
                   onClick={openMenuModal}
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-orange-500 hover:bg-orange-400 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                   title="경남연구원 주간식단표 보기"
                 >
                   <span className="sm:hidden">🍱 식단</span>
@@ -4717,7 +4717,7 @@
                   type="button"
                   onClick={openDutyModal}
                   title="4교대 당직 캘린더 · 공휴일 · 휴가 관리"
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] sm:text-xs font-extrabold shadow transition"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                 >
                   📅 당직
                 </button>
@@ -4726,7 +4726,7 @@
                   href={GOOGLE_SHEET_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                 >
                   <span className="sm:hidden">📗 시트</span>
                   <span className="hidden sm:inline">📗 구글시트</span>
@@ -4735,7 +4735,7 @@
                 <a
                   href={NAS_URL}
                   title="경남회관 NAS로 이동"
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-transparent bg-sky-600 hover:bg-sky-500 text-white text-[11px] sm:text-xs font-extrabold shadow"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg border border-slate-600/80 bg-slate-800/90 hover:bg-slate-700 hover:border-slate-500 text-slate-100 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                 >
                   📁 NAS
                 </a>
