@@ -2916,6 +2916,14 @@
       '장주임': 'bg-violet-100 text-violet-800 border border-violet-300',
       '소장': 'bg-teal-100 text-teal-800 border border-teal-300',           // 휴가 대상 전용 (당직 로테이션에는 없음)
     };
+    // 달력 칸 당직 글자용 — 배경 원 없이 글자 자체에 사람별 색
+    const DUTY_WHO_TEXT = {
+      '차주임': 'text-sky-600',
+      '진과장': 'text-emerald-600',
+      '장과장': 'text-amber-600',
+      '장주임': 'text-violet-600',
+      '소장': 'text-teal-600',
+    };
     const DUTY_SHORT = { '차주임': '차', '진과장': '진', '장과장': '장', '장주임': '산', '소장': '소' };   // 달력 칸에는 한 글자로 크게
     const DUTY_LEAVE_TARGETS = ['차주임', '진과장', '장과장', '장주임', '소장'];   // 휴가 대상 버튼 (당직 4교대 + 소장)
     const DUTY_NOTE_TAGS = ['연차', '오전', '오후', '공가'];
@@ -6148,7 +6156,7 @@
                     <div className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg bg-white border border-slate-200 px-2 py-1.5 text-[10px] sm:text-xs font-extrabold text-slate-600">
                       {DUTY_ROTATION.map((name) => (
                         <span key={name} className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-black leading-none ${DUTY_WHO_STYLE[name]}`}>{DUTY_SHORT[name]}</span>
+                          <span className={`text-sm font-black leading-none ${DUTY_WHO_TEXT[name]}`}>{DUTY_SHORT[name]}</span>
                           <span>{name}</span>
                         </span>
                       ))}
@@ -6201,7 +6209,7 @@
                                 오늘
                               </span>
                             )}
-                            <span className={`mt-0.5 inline-flex items-center justify-center w-6 h-6 sm:w-8 sm:h-8 rounded-full text-[14px] sm:text-lg font-black leading-none ${DUTY_WHO_STYLE[c.person] || 'bg-slate-500 text-white'}`}>
+                            <span className={`mt-0.5 text-[17px] sm:text-xl font-black leading-none ${DUTY_WHO_TEXT[c.person] || 'text-slate-600'}`}>
                               {DUTY_SHORT[c.person] || c.person}
                             </span>
                             {c.holiday && (
@@ -6216,7 +6224,7 @@
                                 <span
                                   key={it.id}
                                   title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
-                                  className={`mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-md px-1 py-0.5 text-[10px] sm:text-[13px] font-extrabold leading-none shadow-sm ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}
+                                  className={`mt-0.5 max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded px-1 py-0.5 text-[10px] sm:text-[13px] font-extrabold leading-none shadow-sm ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}
                                 >
                                   {lNote ? `${lNote}·${lShort}` : `휴가·${lShort}`}
                                 </span>
