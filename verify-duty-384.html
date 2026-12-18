@@ -10,14 +10,58 @@
     .phone { width: 384px; }
     .cap { color: #e2e8f0; font-size: 12px; margin: 0 0 6px 2px; }
     iframe { width: 384px; height: 800px; border: 0; border-radius: 10px; background: #fff; display: block; }
+    .tools { width: 260px; display: flex; flex-direction: column; gap: 8px; color: #e2e8f0; font-size: 12px; }
+    .tools button { padding: 8px 10px; border-radius: 8px; border: 0; background: #6366f1; color: #fff; font-weight: 700; cursor: pointer; }
+    .tools button.alt { background: #0ea5e9; }
+    .tools pre { background: #1e293b; padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; margin: 0; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="phone">
       <p class="cap">GUNCHIM · 384 × 800 미리보기 (검증용)</p>
-      <iframe id="frame" src="./index.html?v=420d173"></iframe>
+      <iframe id="frame" src="./index.html?v=912fb06"></iframe>
+    </div>
+    <div class="tools">
+      <strong>스와이프 검증 버튼 (임시)</strong>
+      <button id="swipe-left" type="button">왼쪽으로 스와이프 → 다음 달</button>
+      <button id="swipe-right" type="button" class="alt">오른쪽으로 스와이프 → 이전 달</button>
+      <pre id="out">대기</pre>
     </div>
   </div>
+  <script>
+    const frame = document.getElementById('frame');
+    const out = document.getElementById('out');
+    function monthText() {
+      const d = frame.contentDocument;
+      if (!d) return '';
+      const el = [...d.querySelectorAll('[role="dialog"] div')].find(x => /^\d{4}년 \d+월$/.test(x.textContent.trim()));
+      return el ? el.textContent.trim() : '(모달 닫힘)';
+    }
+    function mkEv(type, x, y) {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      const t = { identifier: 1, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
+      const none = type === 'touchend' || type === 'touchcancel';
+      Object.defineProperty(ev, 'touches', { value: none ? [] : [t] });
+      Object.defineProperty(ev, 'targetTouches', { value: none ? [] : [t] });
+      Object.defineProperty(ev, 'changedTouches', { value: [t] });
+      return ev;
+    }
+    function swipe(dir) {
+      const d = frame.contentDocument;
+      const el = d.querySelector('[style*="pan-y"]');
+      if (!el) { out.textContent = '스와이프 영역을 찾지 못함'; return; }
+      const before = monthText();
+      const fromX = dir === 'left' ? 330 : 60;
+      const toX = dir === 'left' ? 180 : 210;
+      el.dispatchEvent(mkEv('touchstart', fromX, 300));
+      el.dispatchEvent(mkEv('touchmove', (fromX + toX) / 2, 302));
+      el.dispatchEvent(mkEv('touchmove', toX, 303));
+      el.dispatchEvent(mkEv('touchend', toX, 304));
+      setTimeout(() => { out.textContent = before + ' → ' + monthText(); }, 80);
+    }
+    document.getElementById('swipe-left').addEventListener('click', () => swipe('left'));
+    document.getElementById('swipe-right').addEventListener('click', () => swipe('right'));
+  </script>
 </body>
 </html>
