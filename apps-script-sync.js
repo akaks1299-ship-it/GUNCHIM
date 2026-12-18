@@ -148,28 +148,26 @@ function pullFromFirebase() {
         if (rng.getValue() !== Number(prevWater)) rng.setValue(Number(prevWater));
       }
     }
-    const grid = sh.getRange(CFG.FIRST_ROW, 3, CFG.BLOCK * lastDay, 13).getValues(); // C(3)~O(15)
     for (let d = 1; d <= lastDay; d++) {
-      const e = day[year + '-' + pad_(month) + '-' + pad_(d)] || {};
+      const e = day[year + '-' + pad_(month) + '-' + pad_(d)];
+      if (!e) continue;
       const row = rowOfDay_(d);
-      const rIdx = row - CFG.FIRST_ROW;
-      CFG.COL_IND.forEach((col, i) => {
-        const v = (e.ind || [])[i];
-        const want = isNum_(v) ? Number(v) : '';
-        if (grid[rIdx][col - 3] !== want) sh.getRange(row, col).setValue(want);
+      (e.ind || []).forEach((v, i) => {
+        if (!isNum_(v)) return;
+        const rng = sh.getRange(row, CFG.COL_IND[i]);
+        if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
       });
-      CFG.COL_GEN.forEach((col, i) => {
-        const v = (e.gen || [])[i];
-        const want = isNum_(v) ? Number(v) : '';
-        if (grid[rIdx][col - 3] !== want) sh.getRange(row, col).setValue(want);
+      (e.gen || []).forEach((v, i) => {
+        if (!isNum_(v)) return;
+        const rng = sh.getRange(row, CFG.COL_GEN[i]);
+        if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
       });
     }
     for (let k = 0; k < lastDay; k++) {
       const v = water[waterDate_(year, month, k)];
-      const want = isNum_(v) ? Number(v) : '';
-      const row = rowOfDay_(k + 1);
-      const rIdx = row - CFG.FIRST_ROW;
-      if (grid[rIdx][CFG.COL_WATER - 3] !== want) sh.getRange(row, CFG.COL_WATER).setValue(want);
+      if (!isNum_(v)) continue;
+      const rng = sh.getRange(rowOfDay_(k + 1), CFG.COL_WATER);
+      if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
     }
   });
 
@@ -220,14 +218,13 @@ function pullFloors_(ss, all) {
   const sh = ss.getSheetByName(CFG.ME_SHEET);
   if (!sh) return;
   const fill = (row, src) => {
-    const s = src || {};
+    if (!src) return;
     const rng = sh.getRange(row, 3, 1, 9); // C~K (3..11)
     const vals = rng.getValues()[0];
     let changed = false;
     meFloorKeys_().forEach((k) => {
       const i = CFG.ME_FLOOR_COLS[k] - 3;
-      const want = isNum_(s[k]) ? Number(s[k]) : '';
-      if (vals[i] !== want) { vals[i] = want; changed = true; }
+      if (isNum_(src[k]) && vals[i] !== Number(src[k])) { vals[i] = Number(src[k]); changed = true; }
     });
     if (changed) rng.setValues([vals]);
   };
@@ -241,21 +238,22 @@ function pullTenantsEv_(ss, all) {
   const sh = ss.getSheetByName(CFG.ME_SHEET);
   if (!sh) return;
   const fill = (row, tenantsSrc, evSrc) => {
-    const tS = tenantsSrc || {};
-    const eS = evSrc || [];
+    if (!tenantsSrc && !evSrc) return;
     const rng = sh.getRange(row, 3, 1, 7); // C~I (3..9)
     const vals = rng.getValues()[0];
     let changed = false;
-    meTenantKeys_().forEach((t) => {
-      const i = CFG.ME_TENANT_COLS[t] - 3;
-      const want = isNum_(tS[t]) ? Number(tS[t]) : '';
-      if (vals[i] !== want) { vals[i] = want; changed = true; }
-    });
-    CFG.ME_EV_COLS.forEach((col, idx) => {
-      const i = col - 3;
-      const want = isNum_(eS[idx]) ? Number(eS[idx]) : '';
-      if (vals[i] !== want) { vals[i] = want; changed = true; }
-    });
+    if (tenantsSrc) {
+      meTenantKeys_().forEach((t) => {
+        const i = CFG.ME_TENANT_COLS[t] - 3;
+        if (isNum_(tenantsSrc[t]) && vals[i] !== Number(tenantsSrc[t])) { vals[i] = Number(tenantsSrc[t]); changed = true; }
+      });
+    }
+    if (evSrc) {
+      CFG.ME_EV_COLS.forEach((col, idx) => {
+        const i = col - 3;
+        if (isNum_(evSrc[idx]) && vals[i] !== Number(evSrc[idx])) { vals[i] = Number(evSrc[idx]); changed = true; }
+      });
+    }
     if (changed) rng.setValues([vals]);
   };
   for (let m = 1; m <= 12; m++) {
