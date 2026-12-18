@@ -5,7 +5,7 @@
  * - 아이콘·매니페스트 같은 정적 자원은 캐시 우선(백그라운드 갱신).
  * 캐시 이름을 바꾸면 예전 캐시는 activate에서 자동 삭제된다.
  */
-const CACHE_NAME = 'gunchim-pwa-v3';
+const CACHE_NAME = 'gunchim-pwa-v4';
 
 const CORE_ASSETS = [
   './',
