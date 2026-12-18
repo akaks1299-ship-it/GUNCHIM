@@ -20,12 +20,13 @@
   <div class="wrap">
     <div class="phone">
       <p class="cap">GUNCHIM · 384 × 800 미리보기 (검증용)</p>
-      <iframe id="frame" src="./index.html?v=912fb06"></iframe>
+      <iframe id="frame" src="./index.html?v=4a8aa2d"></iframe>
     </div>
     <div class="tools">
       <strong>스와이프 검증 버튼 (임시)</strong>
       <button id="swipe-left" type="button">왼쪽으로 스와이프 → 다음 달</button>
       <button id="swipe-right" type="button" class="alt">오른쪽으로 스와이프 → 이전 달</button>
+      <button id="dbl-18" type="button" style="background:#10b981">18일 칸 더블탭 (휴가 팝업)</button>
       <pre id="out">대기</pre>
     </div>
   </div>
@@ -62,6 +63,13 @@
     }
     document.getElementById('swipe-left').addEventListener('click', () => swipe('left'));
     document.getElementById('swipe-right').addEventListener('click', () => swipe('right'));
+    document.getElementById('dbl-18').addEventListener('click', () => {
+      const d = frame.contentDocument;
+      const cell = d && d.querySelector('[data-duty-date="2026-12-18"]');
+      if (!cell) { out.textContent = '18일 칸을 찾지 못함'; return; }
+      cell.click();
+      setTimeout(() => { cell.click(); out.textContent = '더블탭 후: ' + (d.querySelector('[aria-label="휴가 추가·관리"]') ? '휴가 팝업 열림' : '팝업 없음'); }, 90);
+    });
   </script>
 </body>
 </html>
