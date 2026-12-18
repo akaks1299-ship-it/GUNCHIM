@@ -98,15 +98,20 @@ function put_(path, val) {
 const pad_ = (n) => String(n).padStart(2, '0');
 const isNum_ = (v) => v !== '' && v !== null && v !== undefined && !isNaN(Number(v));
 
-// 시트 탭 이름("1월"~"12월")만 매칭 ("전해12월" 등은 자동 제외)
-function monthOfSheet_(sh) {
-  const m = sh.getName().match(/^(\d{1,2})월$/);
-  return m ? Number(m[1]) : null;
+// 시트 탭 이름("전해12월" -> 전년도 12월, "1월"~"12월" -> 해당 연도 월) 매칭
+function targetOfSheet_(sh) {
+  const name = sh.getName();
+  if (name === '전해12월') return { year: CFG.YEAR - 1, month: 12 };
+  const m = name.match(/^(\d{1,2})월$/);
+  if (!m) return null;
+  const month = Number(m[1]);
+  if (month < 1 || month > 12) return null;
+  return { year: CFG.YEAR, month: month };
 }
 function rowOfDay_(day) { return CFG.FIRST_ROW + (day - 1) * CFG.BLOCK; }
 
-function waterDate_(month, k) {
-  const d = new Date(CFG.YEAR, month - 1, CFG.WATER_START_DAY + k);
+function waterDate_(year, month, k) {
+  const d = new Date(year, month - 1, CFG.WATER_START_DAY + k);
   return d.getFullYear() + '-' + pad_(d.getMonth() + 1) + '-' + pad_(d.getDate());
 }
 
@@ -118,19 +123,30 @@ function pullFromFirebase() {
   const water = get_('waterEntries') || {};
 
   ss.getSheets().forEach((sh) => {
-    const month = monthOfSheet_(sh);
-    if (!month || month < 1 || month > 12) return;
-    const lastDay = new Date(CFG.YEAR, month, 0).getDate();
+    const tgt = targetOfSheet_(sh);
+    if (!tgt) return;
+    const { year, month } = tgt;
+    const lastDay = new Date(year, month, 0).getDate();
     for (let d = 1; d <= lastDay; d++) {
-      const e = day[CFG.YEAR + '-' + pad_(month) + '-' + pad_(d)];
+      const e = day[year + '-' + pad_(month) + '-' + pad_(d)];
       if (!e) continue;
       const row = rowOfDay_(d);
-      (e.ind || []).forEach((v, i) => { if (isNum_(v)) sh.getRange(row, CFG.COL_IND[i]).setValue(Number(v)); });
-      (e.gen || []).forEach((v, i) => { if (isNum_(v)) sh.getRange(row, CFG.COL_GEN[i]).setValue(Number(v)); });
+      (e.ind || []).forEach((v, i) => {
+        if (!isNum_(v)) return;
+        const rng = sh.getRange(row, CFG.COL_IND[i]);
+        if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
+      });
+      (e.gen || []).forEach((v, i) => {
+        if (!isNum_(v)) return;
+        const rng = sh.getRange(row, CFG.COL_GEN[i]);
+        if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
+      });
     }
     for (let k = 0; k < lastDay; k++) {
-      const v = water[waterDate_(month, k)];
-      if (isNum_(v)) sh.getRange(rowOfDay_(k + 1), CFG.COL_WATER).setValue(Number(v));
+      const v = water[waterDate_(year, month, k)];
+      if (!isNum_(v)) continue;
+      const rng = sh.getRange(rowOfDay_(k + 1), CFG.COL_WATER);
+      if (rng.getValue() !== Number(v)) rng.setValue(Number(v));
     }
   });
 
@@ -144,29 +160,30 @@ function pullFromFirebase() {
 function pushToFirebase() {
   const ss = ss_();
   ss.getSheets().forEach((sh) => {
-    const month = monthOfSheet_(sh);
-    if (!month || month < 1 || month > 12) return;
-    const lastDay = new Date(CFG.YEAR, month, 0).getDate();
-    for (let d = 1; d <= lastDay; d++) pushDay_(sh, month, d);
-    for (let k = 0; k < lastDay; k++) pushWater_(sh, month, k);
+    const tgt = targetOfSheet_(sh);
+    if (!tgt) return;
+    const { year, month } = tgt;
+    const lastDay = new Date(year, month, 0).getDate();
+    for (let d = 1; d <= lastDay; d++) pushDay_(sh, year, month, d);
+    for (let k = 0; k < lastDay; k++) pushWater_(sh, year, month, k);
   });
   pushMonthEndAll_(ss);
 }
 
-function pushDay_(sh, month, d) {
+function pushDay_(sh, year, month, d) {
   const row = rowOfDay_(d);
   const ind = CFG.COL_IND.map((c) => sh.getRange(row, c).getValue());
   const gen = CFG.COL_GEN.map((c) => sh.getRange(row, c).getValue());
   if (!ind.some(isNum_) && !gen.some(isNum_)) return;
-  const key = 'dayEntries/' + CFG.YEAR + '-' + pad_(month) + '-' + pad_(d);
+  const key = 'dayEntries/' + year + '-' + pad_(month) + '-' + pad_(d);
   const old = get_(key) || { ind: ['', '', ''], gen: ['', '', ''] };
   const merge = (a, b) => b.map((v, i) => (isNum_(v) ? Number(v) : (a && a[i] !== undefined ? a[i] : '')));
   put_(key, { ind: merge(old.ind, ind), gen: merge(old.gen, gen) });
 }
 
-function pushWater_(sh, month, k) {
+function pushWater_(sh, year, month, k) {
   const v = sh.getRange(rowOfDay_(k + 1), CFG.COL_WATER).getValue();
-  if (isNum_(v)) put_('waterEntries/' + waterDate_(month, k), Number(v));
+  if (isNum_(v)) put_('waterEntries/' + waterDate_(year, month, k), Number(v));
 }
 
 /* ---------------- 월말검침 시트 : 층별 + 임차기관 + 전기차 ---------------- */
@@ -191,7 +208,9 @@ function pullFloors_(ss, all) {
     if (changed) rng.setValues([vals]);
   };
   for (let m = 1; m <= 12; m++) fill(meFloorRow_(m), (all[CFG.YEAR + '-' + pad_(m)] || {}).floorsCurr);
-  fill(CFG.ME_CARRY_ROW, (all[CFG.YEAR + '-01'] || {}).floorsBase);
+  const prevDec = all[(CFG.YEAR - 1) + '-12'] || {};
+  const currJan = all[CFG.YEAR + '-01'] || {};
+  fill(CFG.ME_CARRY_ROW, currJan.floorsBase || prevDec.floorsCurr);
 }
 
 function pullTenantsEv_(ss, all) {
@@ -220,8 +239,9 @@ function pullTenantsEv_(ss, all) {
     const entry = all[CFG.YEAR + '-' + pad_(m)] || {};
     fill(meTenantRow_(m), entry.tenantsCurr, entry.evCurr);
   }
+  const prevDec = all[(CFG.YEAR - 1) + '-12'] || {};
   const jan = all[CFG.YEAR + '-01'] || {};
-  fill(CFG.ME_TENANT_CARRY_ROW, jan.tenantsBase, jan.evBase);
+  fill(CFG.ME_TENANT_CARRY_ROW, jan.tenantsBase || prevDec.tenantsCurr, jan.evBase || prevDec.evCurr);
 }
 
 function mergeFloors_(key, field, vals) {
@@ -312,14 +332,15 @@ function onEditMonthEnd_(e) {
 function onEditInstalled(e) {
   const sh = e.range.getSheet();
   if (sh.getName() === CFG.ME_SHEET) { onEditMonthEnd_(e); return; }
-  const month = monthOfSheet_(sh);
-  if (!month || month < 1 || month > 12) return;
+  const tgt = targetOfSheet_(sh);
+  if (!tgt) return;
+  const { year, month } = tgt;
   const r = e.range.getRow(), c = e.range.getColumn();
   const off = r - CFG.FIRST_ROW;
   if (off < 0 || off % CFG.BLOCK !== 0) return;
   const k = off / CFG.BLOCK;
-  if (CFG.COL_IND.includes(c) || CFG.COL_GEN.includes(c)) pushDay_(sh, month, k + 1);
-  else if (c === CFG.COL_WATER) pushWater_(sh, month, k);
+  if (CFG.COL_IND.includes(c) || CFG.COL_GEN.includes(c)) pushDay_(sh, year, month, k + 1);
+  else if (c === CFG.COL_WATER) pushWater_(sh, year, month, k);
 }
 
 function installTriggers() {
