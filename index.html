@@ -3184,6 +3184,33 @@
       const [dutyWho, setDutyWho] = useState('차주임');
       const [dutyNote, setDutyNote] = useState('연차');
       const dutyTodayYmd = getKSTParts().ymd;
+      // 달력 그리드 좌우 스와이프로 달 이동 (왼쪽으로 밀면 다음 달, 오른쪽으로 밀면 이전 달)
+      const dutySwipeRef = useRef(null);
+      const onDutyTouchStart = (e) => {
+        e.stopPropagation();
+        const ts = e.touches || [];
+        if (ts.length !== 1) { dutySwipeRef.current = null; return; }
+        dutySwipeRef.current = { x: ts[0].clientX, y: ts[0].clientY };
+      };
+      const onDutyTouchMove = (e) => {
+        e.stopPropagation();
+      };
+      const onDutyTouchEnd = (e) => {
+        e.stopPropagation();
+        const st = dutySwipeRef.current;
+        dutySwipeRef.current = null;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!st || !t) return;
+        const dx = t.clientX - st.x;
+        const dy = t.clientY - st.y;
+        if (Math.abs(dx) < 45 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;   // 가로로 충분히 민 경우만
+        if (dx < 0) shiftDutyMonth(1);    // 오른쪽 → 왼쪽: 다음 달
+        else shiftDutyMonth(-1);          // 왼쪽 → 오른쪽: 이전 달
+      };
+      const onDutyTouchCancel = (e) => {
+        e.stopPropagation();
+        dutySwipeRef.current = null;
+      };
       const openDutyModal = () => {
         const k = getKSTParts();
         setDutyYm(k.ym);
@@ -6161,6 +6188,13 @@
                         </span>
                       ))}
                     </div>
+                    <div
+                      onTouchStart={onDutyTouchStart}
+                      onTouchMove={onDutyTouchMove}
+                      onTouchEnd={onDutyTouchEnd}
+                      onTouchCancel={onDutyTouchCancel}
+                      style={{ touchAction: 'pan-y' }}
+                    >
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1 mb-1">
                       {DUTY_WEEKDAYS.map((w, i) => (
                         <div
@@ -6233,6 +6267,7 @@
                           </button>
                         );
                       })}
+                    </div>
                     </div>
 
                     {(() => {
