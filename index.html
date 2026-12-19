@@ -4244,23 +4244,20 @@
       const handleSaveTemp = async (override) => {
         let srcTemp = override && override.t200 ? override : formTemp;
         const savedSlot = tempSlot;
-        // [전값 자동 채움] 이 시간대에 일부 변압기만 입력했다면, 입력 안 한 변압기는 직전 시간 값(없으면 전일 마지막 값)으로 함께 저장
+        // [전값 자동 채움] 이 시간대에 입력하지 않은 변압기(3개 모두 비어 있는 경우 포함)는 직전 시간 값(없으면 전일 마지막 값·기준값)으로 함께 저장
         let autoFilled = 0;
         if (!(override && override.t200)) {
-          const anyTyped = ['t200', 't250', 't600'].some((k) => isValidNum(srcTemp[k][savedSlot]));
-          if (anyTyped) {
-            const next = { ...srcTemp };
-            ['t200', 't250', 't600'].forEach((k) => {
-              if (isValidNum(srcTemp[k][savedSlot])) return;
-              const b = tempBase(k, savedSlot);
-              if (b) {
-                next[k] = srcTemp[k].map((v, i) => (i === savedSlot ? String(b.val) : v));
-                autoFilled += 1;
-              }
-            });
-            srcTemp = next;
-            if (autoFilled > 0) setFormTemp(next);
-          }
+          const next = { ...srcTemp };
+          ['t200', 't250', 't600'].forEach((k) => {
+            if (isValidNum(srcTemp[k][savedSlot])) return;
+            const b = tempBase(k, savedSlot);
+            if (b) {
+              next[k] = srcTemp[k].map((v, i) => (i === savedSlot ? String(b.val) : v));
+              autoFilled += 1;
+            }
+          });
+          srcTemp = next;
+          if (autoFilled > 0) setFormTemp(next);
         }
         const cleaned = {};
         ['t200', 't250', 't600', 'out'].forEach((k) => {
@@ -5832,22 +5829,6 @@
                       ))}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = { ...formTemp };
-                        TEMP_TRAFOS.forEach((tr) => {
-                          const b = tempBase(tr.key, tempSlot);
-                          if (b) next[tr.key] = next[tr.key].map((v, i) => (i === tempSlot ? String(b.val) : v));
-                        });
-                        setFormTemp(next);
-                        handleSaveTemp(next);
-                      }}
-                      className="w-full mb-3 py-2 rounded-xl border border-rose-300 bg-rose-50 text-rose-800 text-sm font-extrabold hover:bg-rose-100"
-                    >
-                      ⬇ {slotHour}시 3개 전값 그대로 + 저장
-                    </button>
-
                     <div className="space-y-3">
                       {TEMP_TRAFOS.map((tr) => {
                         const base = tempBase(tr.key, tempSlot);
@@ -5901,7 +5882,7 @@
                       {isTempDirty ? '💾 변압기 온도 저장' : tSavedObj ? '✅ 저장됨 · 다시 저장' : '💾 변압기 온도 저장'}
                     </button>
                     <p className="mt-2 text-[11px] text-slate-500 text-center">
-                      ※ 일부 변압기만 입력하고 저장하면, 입력하지 않은 변압기는 직전 시간 값으로 함께 저장됩니다. 실외온도·날씨·강우량은 위쪽 날씨 안내에서 자동으로 불러와 함께 기록됩니다.
+                      ※ 입력하지 않은 변압기(모두 비어 있는 경우 포함)는 저장 시 직전 시간 값으로 함께 저장됩니다. 실외온도·날씨·강우량은 위쪽 날씨 안내에서 자동으로 불러와 함께 기록됩니다.
                     </p>
                   </div>
 
