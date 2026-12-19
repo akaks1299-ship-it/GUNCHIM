@@ -6506,7 +6506,7 @@
 
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1 lg:gap-1.5">
                       {dutyCalCells.map((c, idx) => {
-                        if (!c) return <div key={`blank-${idx}`} className="h-[76px] sm:h-[108px] lg:h-[116px] rounded-lg sm:rounded-xl bg-slate-200/40" />;
+                        if (!c) return <div key={`blank-${idx}`} className="h-[80px] sm:h-[108px] lg:h-[116px] rounded-lg sm:rounded-xl bg-slate-200/40" />;
                         const isToday = c.ymd === dutyTodayYmd;
                         const isSel = c.ymd === dutySelYmd;
                         const isHoliday = Boolean(c.holiday);
@@ -6525,7 +6525,7 @@
                             type="button"
                             data-duty-date={c.ymd}
                             onClick={() => handleDutyCellTap(c.ymd)}
-                            className={`relative flex flex-col items-stretch min-w-0 h-[76px] sm:h-[108px] lg:h-[116px] overflow-hidden rounded-lg sm:rounded-xl border px-0.5 pt-0.5 pb-0.5 sm:px-1 sm:pt-1 sm:pb-1 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
+                            className={`relative flex flex-col items-stretch min-w-0 h-[80px] sm:h-[108px] lg:h-[116px] overflow-hidden rounded-lg sm:rounded-xl border px-0.5 pt-0.5 pb-0.5 sm:px-1 sm:pt-1 sm:pb-1 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + dutyNoteDisplay(l.note) + ')' : '')).join(', ') : ''}`}
                           >
                             <div className="flex items-start justify-between gap-0 sm:gap-0.5 w-full shrink-0">
@@ -6539,13 +6539,21 @@
                                 {c.holiday && (
                                   <span
                                     title={c.holiday}
-                                    className="max-w-[32px] sm:max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded sm:rounded-md bg-rose-100 border border-rose-300 px-[1px] sm:px-1 text-[8px] sm:text-[11px] font-extrabold leading-[1.35] text-rose-700"
+                                    className="hidden sm:inline max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-rose-100 border border-rose-300 px-1 text-[11px] font-extrabold leading-[1.35] text-rose-700"
                                   >
                                     {c.holiday}
                                   </span>
                                 )}
                               </div>
                             </div>
+                            {c.holiday && (
+                              <span
+                                title={c.holiday}
+                                className="sm:hidden mt-0.5 w-full overflow-hidden text-ellipsis whitespace-nowrap rounded bg-rose-100 border border-rose-300 px-0.5 text-[9px] font-extrabold leading-[1.25] text-rose-700"
+                              >
+                                {c.holiday}
+                              </span>
+                            )}
                             <span
                               className={`mt-0.5 w-full flex items-center justify-center rounded-md sm:rounded-lg text-white leading-none font-black shadow-sm ${
                                 hasLeaves
