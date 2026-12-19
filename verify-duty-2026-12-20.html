@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>검증용 임시 — 당직 캘린더 시안 (배포 후 삭제)</title>
+<style>
+html,body{margin:0;padding:0;background:#e2e8f0}
+#wrap{display:flex;justify-content:center}
+iframe{width:100%;height:100vh;border:0;display:block;background:#fff}
+body.m384 iframe{width:384px;height:900px}
+</style></head>
+<body>
+<div id="wrap"><iframe id="m" allow="clipboard-write"></iframe></div>
+<script>
+(async function () {
+  const m384 = location.hash.includes('m384');
+  if (m384) document.body.classList.add('m384');
+  const WS_KEY = 'gumchim_ws_v5_gumchim-2026';
+  const mk = (id, who, note) => ({ id, who, note });
+  const now = Date.now();
+  const leaves = {
+    '2026-12-10': { items: [mk('t1', '장과장', '연차')], updatedAt: now },
+    '2026-12-14': { items: [mk('t2', '장주임', '공가')], updatedAt: now },
+    '2026-12-16': { items: [mk('t3', '차주임', '연차')], updatedAt: now },
+    '2026-12-17': { items: [mk('t4', '진과장', '연차')], updatedAt: now },
+    '2026-12-21': { items: [mk('t5', '진과장', '연차')], updatedAt: now },
+    '2026-12-23': { items: [mk('t6', '차주임', '연차(오전)'), mk('t7', '소장', '공가')], updatedAt: now },
+    '2026-12-24': { items: [mk('t8', '장과장', '연차(오후)')], updatedAt: now },
+  };
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('gumchim_')) localStorage.removeItem(k);
+  }
+  localStorage.setItem(WS_KEY, JSON.stringify({
+    version: 5, months: {}, waterByDate: {}, tempByDate: {}, dutyLeaves: leaves, dayNotes: {}, lastAutoBackupDate: ''
+  }));
+  const html = await (await fetch('./index.html?v=' + Date.now(), { cache: 'no-store' })).text();
+  const stub = '<script>(function(){var rf=window.fetch.bind(window);window.fetch=function(u,o){var s=typeof u==="string"?u:(u&&u.url)||"";if(/firebaseio\\.com|identitytoolkit\\.googleapis\\.com|securetoken\\.googleapis\\.com|firebasestorage/.test(s)){return Promise.reject(new Error("blocked (verify only)"));}return rf(u,o);};})();<\/script>';
+  const injected = html.replace('<head>', '<head>' + stub);
+  document.getElementById('m').srcdoc = injected;
+})();
+</script>
+</body></html>
