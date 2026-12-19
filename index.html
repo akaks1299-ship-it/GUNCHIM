@@ -6513,11 +6513,13 @@
                         const isRed = c.dow === 0 || isHoliday;
                         const leaves = dutyLeavesFor(c.ymd);
                         const hasLeaves = leaves.length > 0;
-                        // 색 구분: 오늘 = 파란 굵은 테두리, 법정공휴일 = 아주 연한 분홍 배경, 선택 = 남보라 외곽선(shadow)
+                        // 색 구분: 오늘 = 파란 굵은 테두리, 법정공휴일 = 또렷한 빨간 배경 + 진한 빨간 테두리·링, 선택 = 남보라 외곽선(shadow)
                         const cellColor = isToday
-                          ? 'border-blue-500 bg-blue-50/60 ring-2 ring-blue-300'
+                          ? (isHoliday
+                            ? 'border-blue-500 bg-red-100 ring-2 ring-blue-400'
+                            : 'border-blue-500 bg-blue-50/60 ring-2 ring-blue-300')
                           : isHoliday
-                          ? 'border-rose-200 bg-rose-50/80'
+                          ? 'border-red-500 bg-red-100 ring-1 ring-red-400'
                           : 'border-slate-200 bg-white';
                         return (
                           <button
@@ -6529,7 +6531,7 @@
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + dutyNoteDisplay(l.note) + ')' : '')).join(', ') : ''}`}
                           >
                             <div className="flex items-start justify-between gap-0 sm:gap-0.5 w-full shrink-0">
-                              <span className={`leading-none font-extrabold ${isToday ? 'text-blue-700' : isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'} text-[10px] sm:text-base`}>
+                              <span className={`leading-none ${isToday ? 'text-blue-700 font-extrabold' : isHoliday ? 'text-red-700 font-black' : isRed ? 'text-red-600 font-extrabold' : c.dow === 6 ? 'text-blue-600 font-extrabold' : 'text-slate-800 font-extrabold'} text-[10px] sm:text-base`}>
                                 {c.day}
                               </span>
                               <div className="flex items-center gap-0.5 min-w-0">
@@ -6539,7 +6541,7 @@
                                 {c.holiday && (
                                   <span
                                     title={c.holiday}
-                                    className="hidden sm:inline max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-rose-100 border border-rose-300 px-1 text-[11px] font-extrabold leading-[1.35] text-rose-700"
+                                    className="hidden sm:inline max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded-md bg-red-600 border border-red-700 px-1 text-[11px] font-extrabold leading-[1.35] text-white shadow-sm"
                                   >
                                     {c.holiday}
                                   </span>
@@ -6549,7 +6551,7 @@
                             {c.holiday && (
                               <span
                                 title={c.holiday}
-                                className="sm:hidden mt-0.5 w-full overflow-hidden text-ellipsis whitespace-nowrap rounded bg-rose-100 border border-rose-300 px-0.5 text-[9px] font-extrabold leading-[1.25] text-rose-700"
+                                className="sm:hidden mt-0.5 w-full overflow-hidden text-ellipsis whitespace-nowrap rounded bg-red-600 border border-red-700 px-0.5 text-[9px] font-extrabold leading-[1.25] text-white shadow-sm"
                               >
                                 {c.holiday}
                               </span>
@@ -6598,7 +6600,7 @@
                           <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs sm:text-sm font-extrabold text-slate-800">
                             <span>{sy}년 {sm}월 {sd}일 ({DUTY_WEEKDAYS[dow]})</span>
                             <span className={`rounded px-1.5 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[person] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{person}</span>
-                            {holiday && <span className="rounded bg-rose-100 border border-rose-300 text-rose-700 px-1.5 py-0.5 whitespace-nowrap">{holiday}</span>}
+                            {holiday && <span className="rounded bg-red-100 border border-red-500 text-red-800 px-1.5 py-0.5 whitespace-nowrap">{holiday}</span>}
                             {ymd === dutyTodayYmd && <span className="rounded bg-blue-100 border border-blue-300 text-blue-800 px-1.5 py-0.5 whitespace-nowrap">오늘</span>}
                             {leaves.map((it) => (
                               <span key={it.id} className={`rounded-md px-1.5 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>
@@ -6645,7 +6647,7 @@
                               <div className="mt-1 space-y-1">
                                 {monthHolidays.map((h) => (
                                   <div key={h.ymd} className="flex flex-wrap items-center gap-1">
-                                    <span className="rounded bg-rose-100 border border-rose-300 px-1.5 py-0.5 text-[11px] sm:text-xs font-extrabold text-rose-700 whitespace-nowrap">{h.mm}/{h.dd}({h.dow}) {h.name}</span>
+                                    <span className="rounded bg-red-100 border border-red-500 px-1.5 py-0.5 text-[11px] sm:text-xs font-extrabold text-red-800 whitespace-nowrap">{h.mm}/{h.dd}({h.dow}) {h.name}</span>
                                     <span className="text-slate-400">·</span>
                                     <span className={`rounded px-1.5 py-0.5 text-[11px] sm:text-xs font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[h.person] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{h.person}</span>
                                   </div>
@@ -6772,7 +6774,7 @@
                         <span className="text-slate-400">·</span>
                         <span className="text-slate-500">당직</span>
                         <span className={`rounded-md px-2 py-0.5 whitespace-nowrap ${DUTY_WHO_STYLE[pPerson] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>{pPerson}</span>
-                        {pHoliday && <span className="rounded-md bg-rose-100 border border-rose-300 text-rose-700 px-2 py-0.5 whitespace-nowrap">🎌 {pHoliday}</span>}
+                        {pHoliday && <span className="rounded-md bg-red-100 border border-red-500 text-red-800 px-2 py-0.5 whitespace-nowrap">🎌 {pHoliday}</span>}
                         {ymd === dutyTodayYmd && <span className="rounded-md bg-blue-100 border border-blue-300 text-blue-800 px-2 py-0.5 whitespace-nowrap">오늘</span>}
                       </div>
 
