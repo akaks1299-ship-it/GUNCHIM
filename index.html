@@ -2932,6 +2932,22 @@
       '장주임': 'bg-violet-100 text-violet-800 border border-violet-300',
       '소장': 'bg-teal-100 text-teal-800 border border-teal-300',           // 휴가 대상 전용 (당직 로테이션에는 없음)
     };
+    // 달력 칸 당직 블록용 — 칸을 꽉 채우는 진한 단색 + 흰 글씨 (2026-12-20 시안)
+    const DUTY_WHO_SOLID = {
+      '차주임': 'bg-blue-600',
+      '진과장': 'bg-emerald-600',
+      '장과장': 'bg-amber-600',
+      '장주임': 'bg-violet-600',
+      '소장': 'bg-teal-600',
+    };
+    // 달력 칸 휴가 배지·월간 정리용 — 본인 색 연한 배경 + 같은 색 점선 테두리 + 진한 굵은 글씨
+    const DUTY_WHO_LEAVE_STYLE = {
+      '차주임': 'bg-sky-100 text-sky-800 border-sky-500',
+      '진과장': 'bg-emerald-100 text-emerald-800 border-emerald-500',
+      '장과장': 'bg-amber-100 text-amber-900 border-amber-500',
+      '장주임': 'bg-violet-100 text-violet-800 border-violet-500',
+      '소장': 'bg-teal-100 text-teal-800 border-teal-500',
+    };
     // 달력 칸 당직 글자용 — 배경 원 없이 글자 자체에 사람별 색
     const DUTY_WHO_TEXT = {
       '차주임': 'text-sky-600',
@@ -6455,13 +6471,20 @@
                   </div>
 
                   <div className="flex-1 overflow-y-auto overscroll-contain bg-slate-100 p-2 sm:p-4 lg:p-5">
-                    <div className="mb-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-lg bg-white border border-slate-200 px-2 py-1.5 text-[11px] sm:text-sm font-extrabold text-slate-600">
-                      {DUTY_ROTATION.map((name) => (
-                        <span key={name} className="inline-flex items-center gap-1 whitespace-nowrap">
-                          <span className={`inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-md text-sm sm:text-base font-black leading-none ${DUTY_WHO_STYLE[name]}`}>{DUTY_SHORT[name]}</span>
-                          <span>{name}</span>
-                        </span>
-                      ))}
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-white border border-slate-200 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-sm font-extrabold text-slate-700">
+                      <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-2.5 gap-y-1">
+                        <span className="text-slate-900">당직</span>
+                        {DUTY_ROTATION.map((name) => (
+                          <span key={name} className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <span className={`inline-flex items-center justify-center w-5 h-5 sm:w-7 sm:h-7 rounded-md text-xs sm:text-base font-black leading-none text-white shadow-sm ${DUTY_WHO_SOLID[name]}`}>{DUTY_SHORT[name]}</span>
+                            <span>{name}</span>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[10px] sm:text-xs font-bold text-slate-500">
+                        <span className="whitespace-nowrap">당직: <span className="font-extrabold text-slate-800">진한 색 큰 글자</span></span>
+                        <span className="whitespace-nowrap">휴가: <span className="font-extrabold text-slate-800">연한 색 점선 + 🌴 휴가</span></span>
+                      </div>
                     </div>
                     <div
                       onTouchStart={onDutyTouchStart}
@@ -6483,17 +6506,18 @@
 
                     <div className="grid grid-cols-7 gap-0.5 sm:gap-1 lg:gap-1.5">
                       {dutyCalCells.map((c, idx) => {
-                        if (!c) return <div key={`blank-${idx}`} className="h-[118px] sm:h-[148px] lg:h-[156px] rounded-lg bg-slate-200/40" />;
+                        if (!c) return <div key={`blank-${idx}`} className="h-[72px] sm:h-[118px] lg:h-[128px] rounded-lg sm:rounded-xl bg-slate-200/40" />;
                         const isToday = c.ymd === dutyTodayYmd;
                         const isSel = c.ymd === dutySelYmd;
                         const isHoliday = Boolean(c.holiday);
                         const isRed = c.dow === 0 || isHoliday;
                         const leaves = dutyLeavesFor(c.ymd);
-                        // 색 구분: 오늘 = 파랑, 법정공휴일 = 장미빛 빨강, 선택 = 남보라 외곽선(shadow)
+                        const hasLeaves = leaves.length > 0;
+                        // 색 구분: 오늘 = 파란 굵은 테두리, 법정공휴일 = 아주 연한 분홍 배경, 선택 = 남보라 외곽선(shadow)
                         const cellColor = isToday
-                          ? 'border-blue-400 bg-blue-50/80 ring-2 ring-blue-300'
+                          ? 'border-blue-500 bg-blue-50/60 ring-2 ring-blue-300'
                           : isHoliday
-                          ? 'border-rose-300 bg-rose-50/70 ring-1 ring-rose-100'
+                          ? 'border-rose-200 bg-rose-50/80'
                           : 'border-slate-200 bg-white';
                         return (
                           <button
@@ -6501,44 +6525,53 @@
                             type="button"
                             data-duty-date={c.ymd}
                             onClick={() => handleDutyCellTap(c.ymd)}
-                            className={`relative flex flex-col items-center justify-start min-w-0 h-[118px] sm:h-[148px] lg:h-[156px] overflow-hidden rounded-lg border px-0.5 py-1 sm:p-1.5 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
+                            className={`relative flex flex-col items-stretch min-w-0 h-[72px] sm:h-[118px] lg:h-[128px] overflow-hidden rounded-lg sm:rounded-xl border px-0.5 pt-0.5 pb-0.5 sm:px-1 sm:pt-1 sm:pb-1 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + dutyNoteDisplay(l.note) + ')' : '')).join(', ') : ''}`}
                           >
-                            {isToday ? (
-                              <span className="self-start inline-flex items-center justify-center min-w-[22px] h-[22px] sm:min-w-[28px] sm:h-[28px] px-1 rounded-full bg-blue-100 text-blue-800 border border-blue-400 text-[13px] sm:text-base font-black leading-none">
+                            <div className="flex items-start justify-between gap-0.5 w-full shrink-0">
+                              <span className={`leading-none font-extrabold ${isToday ? 'text-blue-700' : isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'} text-[11px] sm:text-base`}>
                                 {c.day}
                               </span>
-                            ) : (
-                              <span className={`self-start text-sm sm:text-base font-extrabold leading-none ${isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'}`}>
-                                {c.day}
-                              </span>
-                            )}
-                            {isToday && (
-                              <span className="absolute top-0.5 right-0.5 rounded bg-blue-100 border border-blue-300 px-0.5 sm:px-1 text-[9px] sm:text-[11px] font-extrabold leading-tight text-blue-800">
-                                오늘
-                              </span>
-                            )}
-                            <span className={`mt-1 inline-flex items-center justify-center min-w-[28px] sm:min-w-[38px] lg:min-w-[44px] h-[28px] sm:h-[38px] lg:h-[44px] px-1 rounded-md sm:rounded-lg text-xl sm:text-2xl lg:text-3xl font-black leading-none ${DUTY_WHO_STYLE[c.person] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>
+                              <div className="flex items-center gap-0.5 min-w-0">
+                                {isToday && (
+                                  <span className="rounded sm:rounded-md bg-blue-600 px-0.5 sm:px-1 text-[8px] sm:text-[11px] font-extrabold leading-[1.3] text-white whitespace-nowrap">오늘</span>
+                                )}
+                                {c.holiday && (
+                                  <span
+                                    title={c.holiday}
+                                    className="max-w-[34px] sm:max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded sm:rounded-md bg-rose-100 border border-rose-300 px-0.5 sm:px-1 text-[8px] sm:text-[11px] font-extrabold leading-[1.3] text-rose-700"
+                                  >
+                                    {c.holiday}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`mt-0.5 w-full flex items-center justify-center rounded-md sm:rounded-lg text-white leading-none font-black shadow-sm ${
+                                hasLeaves
+                                  ? 'h-[24px] sm:h-[42px] lg:h-[46px] text-lg sm:text-2xl lg:text-3xl'
+                                  : 'flex-1 min-h-0 text-2xl sm:text-4xl lg:text-5xl'
+                              } ${DUTY_WHO_SOLID[c.person] || 'bg-slate-500'}`}
+                            >
                               {DUTY_SHORT[c.person] || c.person}
                             </span>
-                            {c.holiday && (
-                              <span className="mt-0.5 max-w-full rounded bg-rose-100 border border-rose-300 px-0.5 sm:px-1 text-[10px] sm:text-xs font-extrabold leading-[1.15] text-rose-700 break-keep">
-                                {c.holiday}
-                              </span>
+                            {hasLeaves && (
+                              <div className="mt-0.5 flex flex-wrap items-center justify-center gap-0.5 w-full">
+                                {leaves.map((it) => {
+                                  const lNote = dutyNoteDisplay(it.note);
+                                  const lShort = DUTY_SHORT[it.who] || it.who;
+                                  return (
+                                    <span
+                                      key={it.id}
+                                      title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
+                                      className={`inline-flex items-center justify-center gap-0.5 rounded-full border border-dashed px-1 sm:px-1.5 py-[1px] sm:py-0.5 text-[11px] sm:text-sm font-extrabold leading-none whitespace-nowrap ${DUTY_WHO_LEAVE_STYLE[it.who] || 'bg-slate-100 text-slate-800 border-slate-400'}`}
+                                    >
+                                      <span aria-hidden="true" className="text-[9px] sm:text-xs leading-none">🌴</span><span>{lShort}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
                             )}
-                            {leaves.map((it) => {
-                              const lNote = dutyNoteDisplay(it.note);
-                              const lShort = DUTY_SHORT[it.who] || it.who;
-                              return (
-                                <span
-                                  key={it.id}
-                                  title={`휴가: ${it.who}${lNote ? ' (' + lNote + ')' : ''}`}
-                                  className={`mt-0.5 inline-flex items-center gap-0.5 max-w-full overflow-hidden whitespace-nowrap rounded-md px-1 sm:px-1.5 py-0.5 text-xs sm:text-base lg:text-lg font-black leading-none shadow-sm ${DUTY_WHO_STYLE[it.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}
-                                >
-                                  <span aria-hidden="true">🌴</span><span>{lShort}</span>
-                                </span>
-                              );
-                            })}
                           </button>
                         );
                       })}
@@ -6612,6 +6645,64 @@
                               </div>
                             )}
                           </div>
+                        </div>
+                      );
+                    })()}
+                    {(() => {
+                      const [yy, mm] = dutyYm.split('-').map(Number);
+                      const entries = [];
+                      Object.keys(dutyLeavesMap)
+                        .filter((d) => d.startsWith(dutyYm + '-'))
+                        .sort()
+                        .forEach((d) => {
+                          const [dy, dm, dd] = d.split('-').map(Number);
+                          const dowIdx = new Date(Date.UTC(dy, dm - 1, dd)).getUTCDay();
+                          dutyLeavesFor(d).forEach((it) => {
+                            entries.push({ ymd: d, dd, dow: DUTY_WEEKDAYS[dowIdx], who: it.who, note: dutyNoteDisplay(it.note), id: it.id });
+                          });
+                        });
+                      const order = [...DUTY_ROTATION, '소장'];
+                      const extraWhos = [...new Set(entries.map((e) => e.who))].filter((w) => !order.includes(w));
+                      const groups = [...order, ...extraWhos]
+                        .map((who) => ({ who, list: entries.filter((e) => e.who === who).sort((a, b) => a.ymd.localeCompare(b.ymd)) }))
+                        .filter((g) => g.list.length > 0)
+                        .map((g) => ({ ...g, days: new Set(g.list.map((e) => e.ymd)).size }));
+                      const totalDays = groups.reduce((acc, g) => acc + g.days, 0);
+                      return (
+                        <div className="mt-2.5 sm:mt-3 rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <div className="text-xs sm:text-sm font-extrabold text-slate-700">📋 {mm}월 휴가자 정리</div>
+                            {groups.length > 0 && (
+                              <div className="text-[11px] sm:text-xs font-bold text-slate-500">휴가자 {groups.length}명 · 총 {totalDays}일</div>
+                            )}
+                          </div>
+                          {groups.length === 0 ? (
+                            <div className="mt-1.5 text-xs sm:text-sm font-bold text-slate-400">이번 달 등록된 휴가가 없습니다.</div>
+                          ) : (
+                            <div className="mt-1.5 space-y-1.5">
+                              {groups.map((g) => (
+                                <div key={g.who} className="flex flex-wrap items-center gap-1 sm:gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-1.5 sm:px-2 py-1.5">
+                                  <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] sm:text-sm font-extrabold whitespace-nowrap ${DUTY_WHO_STYLE[g.who] || 'bg-slate-100 text-slate-800 border border-slate-300'}`}>
+                                    <span className={`inline-flex items-center justify-center w-4 h-4 sm:w-5 sm:h-5 rounded text-[10px] sm:text-xs font-black text-white leading-none ${DUTY_WHO_SOLID[g.who] || 'bg-slate-500'}`}>{DUTY_SHORT[g.who] || g.who.slice(0, 1)}</span>
+                                    {g.who} · {g.days}일
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                    {g.list.map((e, i) => (
+                                      <button
+                                        key={`${e.id}-${i}`}
+                                        type="button"
+                                        onClick={() => openDutyLeavePopup(e.ymd)}
+                                        title={`${e.ymd} 휴가 관리 열기`}
+                                        className={`inline-flex items-center gap-1 rounded-full border border-dashed px-1.5 sm:px-2 py-0.5 text-[11px] sm:text-xs font-extrabold leading-none whitespace-nowrap transition active:scale-95 ${DUTY_WHO_LEAVE_STYLE[e.who] || 'bg-slate-100 text-slate-800 border-slate-400'}`}
+                                      >
+                                        {e.dd}일({e.dow}){e.note ? ` ${e.note}` : ''}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
