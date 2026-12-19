@@ -6528,7 +6528,7 @@
                             className={`relative flex flex-col items-stretch min-w-0 h-[76px] sm:h-[108px] lg:h-[116px] overflow-hidden rounded-lg sm:rounded-xl border px-0.5 pt-0.5 pb-0.5 sm:px-1 sm:pt-1 sm:pb-1 text-center transition ${cellColor} ${isSel ? 'shadow-[0_0_0_3px_#a5b4fc]' : ''}`}
                             title={`${c.ymd} ${DUTY_WEEKDAYS[c.dow]}요일 · 당직 ${c.person}${c.holiday ? ' · 공휴일 ' + c.holiday : ''}${isToday ? ' · 오늘' : ''}${leaves.length ? ' · 휴가 ' + leaves.map((l) => l.who + (l.note ? '(' + dutyNoteDisplay(l.note) + ')' : '')).join(', ') : ''}`}
                           >
-                            <div className="flex items-start justify-between gap-0.5 w-full shrink-0">
+                            <div className="flex items-start justify-between gap-0 sm:gap-0.5 w-full shrink-0">
                               <span className={`leading-none font-extrabold ${isToday ? 'text-blue-700' : isRed ? 'text-red-600' : c.dow === 6 ? 'text-blue-600' : 'text-slate-800'} text-[10px] sm:text-base`}>
                                 {c.day}
                               </span>
@@ -6539,7 +6539,7 @@
                                 {c.holiday && (
                                   <span
                                     title={c.holiday}
-                                    className="max-w-[32px] sm:max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded sm:rounded-md bg-rose-100 border border-rose-300 px-[2px] sm:px-1 text-[7px] sm:text-[11px] font-extrabold leading-[1.35] text-rose-700"
+                                    className="max-w-[32px] sm:max-w-[64px] overflow-hidden text-ellipsis whitespace-nowrap rounded sm:rounded-md bg-rose-100 border border-rose-300 px-[1px] sm:px-1 text-[8px] sm:text-[11px] font-extrabold leading-[1.35] text-rose-700"
                                   >
                                     {c.holiday}
                                   </span>
