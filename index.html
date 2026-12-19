@@ -301,7 +301,7 @@
     }
 
     function createInitialWorkspace() {
-      return { version: 5, months: {}, waterByDate: {}, tempByDate: {}, dutyLeaves: {}, lastAutoBackupDate: '' };
+      return { version: 5, months: {}, waterByDate: {}, tempByDate: {}, dutyLeaves: {}, dayNotes: {}, lastAutoBackupDate: '' };
     }
 
     // =========================================================================
@@ -437,6 +437,19 @@
           ws.dutyLeaves[ymd] = { items: Array.isArray(val.items) ? val.items : [], updatedAt: cloudTs };
         });
       }
+      if (cloudDoc.dayNotes && typeof cloudDoc.dayNotes === 'object') {
+        ws.dayNotes = ws.dayNotes || {};
+        Object.entries(cloudDoc.dayNotes).forEach(([ymd, val]) => {
+          if (!val || typeof val !== 'object') return;
+          const local = ws.dayNotes[ymd];
+          const localTs = local && local.updatedAt ? Number(local.updatedAt) : 0;
+          const cloudTs = val.updatedAt ? Number(val.updatedAt) : 0;
+          if (localTs && localTs > cloudTs) return;   // 이 기기에 저장한 값이 더 최신 → 유지
+          const text = typeof val.text === 'string' ? val.text : '';
+          if (text) ws.dayNotes[ymd] = { text, updatedAt: cloudTs };
+          else delete ws.dayNotes[ymd];                // 빈 값(지움)이 최신이면 다른 기기에서도 지운다
+        });
+      }
       if (cloudDoc.meta?.lastAutoBackupDate) {
         ws.lastAutoBackupDate = cloudDoc.meta.lastAutoBackupDate;
       }
@@ -470,6 +483,7 @@
         baseEntries,
         monthEndEntries,
         dutyLeaves: { ...(ws.dutyLeaves || {}) },
+        dayNotes: { ...(ws.dayNotes || {}) },
         meta: {
           lastAutoBackupDate: ws.lastAutoBackupDate || '',
           updatedAt: Date.now(),
@@ -3203,6 +3217,10 @@
       const [waterAdds, setWaterAdds] = useState([]);           // 지하수: 더하기 버튼 누른 값(최대 2개)
       const [isResultLocked, setIsResultLocked] = useState(false);
       const [copiedKey, setCopiedKey] = useState('');
+      const [showCopyToggle, setShowCopyToggle] = useState(false);   // 📋 복사 버튼 4개 펼침 (기본 접힘)
+      const [noteYmd, setNoteYmd] = useState('');                      // 지금 입력 중인 특이사항 날짜
+      const [noteDraft, setNoteDraft] = useState('');
+      const [noteStatus, setNoteStatus] = useState('idle');           // idle | dirty | saving | saved | local
 
       const [toast, setToast] = useState(null);
       const [showDeployModal, setShowDeployModal] = useState(false);
@@ -3510,12 +3528,26 @@
               const cts = cloudVal && cloudVal.updatedAt ? Number(cloudVal.updatedAt) : 0;
               if (lts > cts) pendingDutyLeaves[ymd] = val;   // 오프라인 중 바뀐 휴가 → 서버로 올림
             });
+            const localDayNotes = workspaceRef.current.dayNotes || {};
+            const pendingDayNotes = {};
+            Object.entries(localDayNotes).forEach(([ymd, val]) => {
+              const cloudVal = cloudDoc && cloudDoc.dayNotes ? cloudDoc.dayNotes[ymd] : null;
+              const lts = val && val.updatedAt ? Number(val.updatedAt) : 0;
+              const cts = cloudVal && cloudVal.updatedAt ? Number(cloudVal.updatedAt) : 0;
+              if (lts > cts) pendingDayNotes[ymd] = val;   // 오프라인 중 바뀐 특이사항 → 서버로 올림
+            });
             const merged = mergeCloudRecordIntoWorkspace(workspaceRef.current, cloudDoc, kstNow.ym);
             isCloudReadyRef.current = true;
             setWorkspace(merged);
             workspaceRef.current = merged;
-            if (Object.keys(pendingDutyLeaves).length > 0) {
-              saveCloudPatch({ dutyLeaves: pendingDutyLeaves }, { summaryNote: '당직 휴가 동기화', silent: true });
+            const pendingPatch = {};
+            if (Object.keys(pendingDutyLeaves).length > 0) pendingPatch.dutyLeaves = pendingDutyLeaves;
+            if (Object.keys(pendingDayNotes).length > 0) pendingPatch.dayNotes = pendingDayNotes;
+            if (Object.keys(pendingPatch).length > 0) {
+              saveCloudPatch(pendingPatch, {
+                summaryNote: pendingPatch.dayNotes ? '특이사항 동기화' : '당직 휴가 동기화',
+                silent: true,
+              });
             }
             setSyncStatus('synced');
             if (cloudDoc?.meta?.updatedTimeStr) setLastSyncedAt(cloudDoc.meta.updatedTimeStr);
@@ -3653,6 +3685,17 @@
                 Object.entries(patchObj.dutyLeaves).forEach(([ymd, val]) => {
                   requests.push(
                     rtdbFetch(`${baseEndpoint}/dutyLeaves/${ymd}.json`, {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(val),
+                    })
+                  );
+                });
+              }
+              if (patchObj.dayNotes) {
+                Object.entries(patchObj.dayNotes).forEach(([ymd, val]) => {
+                  requests.push(
+                    rtdbFetch(`${baseEndpoint}/dayNotes/${ymd}.json`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify(val),
@@ -4419,6 +4462,89 @@
         }
       };
 
+      // =========================================================================
+      // 📝 특이사항 (검침 결과 표 카드 · 날짜별 메모)
+      //  - 저장: workspace.dayNotes[ymd] = { text, updatedAt } → localStorage 자동 백업
+      //  - RTDB 연동 중: gumchim_workspaces/{code}/dayNotes/{ymd} 에 PUT
+      //    (지우면 빈 text + 새 updatedAt → 다른 기기에서도 지워진다)
+      // =========================================================================
+      const noteResultYmd = (isResultLocked && savedDayMetrics && savedDayMetrics.ymd) ? savedDayMetrics.ymd : '';
+      const noteYmdRef = useRef('');
+      const noteDraftRef = useRef('');
+      const noteTimerRef = useRef(null);
+      const flushDayNoteRef = useRef(() => {});
+
+      const persistDayNote = useCallback(async (ymd, text) => {
+        if (!ymd) return;
+        const nextText = String(text == null ? '' : text);
+        const cur = (workspaceRef.current.dayNotes || {})[ymd];
+        const prevText = cur && typeof cur.text === 'string' ? cur.text : '';
+        if (nextText === prevText) {
+          if (ymd === noteYmdRef.current) setNoteStatus(nextText ? 'saved' : 'idle');
+          return;
+        }
+        const val = { text: nextText, updatedAt: Date.now() };
+        // 빈 글자도 흔적(text:'')으로 남겨 둬야 오프라인 중 지운 내용이 다음 동기화 때 서버로 올라간다.
+        setWorkspace((prev) => {
+          const updated = { ...prev, dayNotes: { ...(prev.dayNotes || {}), [ymd]: val } };
+          workspaceRef.current = updated;
+          return updated;
+        });
+        if (ymd === noteYmdRef.current) setNoteStatus('saving');
+        const isLocalOnly = cloudCfg.mode !== 'rtdb' || !cloudCfg.rtdbUrl;
+        const ok = await saveCloudPatch({ dayNotes: { [ymd]: val } }, { summaryNote: `특이사항 저장: ${ymd}`, silent: true });
+        if (ymd === noteYmdRef.current && noteDraftRef.current === nextText) {
+          setNoteStatus(isLocalOnly ? 'local' : (ok ? 'saved' : 'local'));
+        }
+      }, [cloudCfg, saveCloudPatch]);
+
+      const flushDayNote = useCallback(() => {
+        if (noteTimerRef.current) { clearTimeout(noteTimerRef.current); noteTimerRef.current = null; }
+        const ymd = noteYmdRef.current;
+        if (ymd) persistDayNote(ymd, noteDraftRef.current);
+      }, [persistDayNote]);
+      flushDayNoteRef.current = flushDayNote;
+
+      const handleNoteChange = (e) => {
+        const v = e.target.value;
+        noteDraftRef.current = v;
+        setNoteDraft(v);
+        setNoteStatus('dirty');
+        if (noteTimerRef.current) clearTimeout(noteTimerRef.current);
+        const ymd = noteYmdRef.current;
+        noteTimerRef.current = setTimeout(() => {
+          noteTimerRef.current = null;
+          if (ymd) persistDayNote(ymd, v);
+        }, 900);
+      };
+
+      // 날짜를 바꾸면 이전 날짜 입력을 먼저 저장하고, 새 날짜의 특이사항을 불러온다.
+      useEffect(() => {
+        if (noteYmdRef.current) flushDayNoteRef.current();
+        if (noteTimerRef.current) { clearTimeout(noteTimerRef.current); noteTimerRef.current = null; }
+        const ymd = noteResultYmd || '';
+        const rec = ymd ? (workspaceRef.current.dayNotes || {})[ymd] : null;
+        const txt = rec && typeof rec.text === 'string' ? rec.text : '';
+        noteYmdRef.current = ymd;
+        noteDraftRef.current = txt;
+        setNoteYmd(ymd);
+        setNoteDraft(txt);
+        setNoteStatus(txt ? 'saved' : 'idle');
+      }, [noteResultYmd]);
+
+      // 화면을 닫거나 앱을 백그라운드로 보낼 때 대기 중인 특이사항을 바로 저장
+      useEffect(() => {
+        const onHide = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') flushDayNoteRef.current();
+        };
+        window.addEventListener('pagehide', onHide);
+        document.addEventListener('visibilitychange', onHide);
+        return () => {
+          window.removeEventListener('pagehide', onHide);
+          document.removeEventListener('visibilitychange', onHide);
+        };
+      }, []);
+
       const handleDownloadJsonBackup = () => {
         const kst = getKSTParts();
         const payload = { exportedAt: new Date().toISOString(), syncCode, workspace };
@@ -4964,55 +5090,115 @@
                 {/* 저장 완료 시 고정 표시되는 [오늘 검침 결과 표] (6열 × 5행) */}
                 {isResultLocked && savedDayMetrics && (
                   <div className="bg-white rounded-2xl shadow-lg border border-slate-300 overflow-hidden">
-                    <div className="bg-slate-700 text-white border-b border-slate-600 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-base sm:text-lg font-extrabold">
-                          ✅ 오늘 검침 결과 표 (회사 수기 일지 작성용)
-                        </h3>
-                        <p className="text-xs text-slate-300">
-                          {selMonthNum}월 {selectedDay}일 저장 완료 · 다음 날로 넘어가지 않고 현재 날짜에 고정 표시됩니다.
-                        </p>
+                    <div className="bg-slate-700 text-white border-b border-slate-600 px-4 sm:px-6 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-base sm:text-lg font-extrabold">
+                            ✅ 오늘 검침 결과 표 (회사 수기 일지 작성용)
+                          </h3>
+                          <p className="text-xs text-slate-300">
+                            {selMonthNum}월 {selectedDay}일 저장 완료 · 다음 날로 넘어가지 않고 현재 날짜에 고정 표시됩니다.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              isManualEditUnlockedRef.current = true;
+                              setIsResultLocked(false);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-bold border border-slate-500/80 transition"
+                          >
+                            ✏️ 검침값 수정하기
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={showCopyToggle}
+                            aria-label="복사 버튼 펼치기"
+                            onClick={() => setShowCopyToggle((v) => !v)}
+                            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold border transition ${
+                              showCopyToggle
+                                ? 'bg-slate-500 hover:bg-slate-400 text-white border-slate-400'
+                                : 'bg-slate-600 hover:bg-slate-500 text-white border-slate-500/80'
+                            }`}
+                          >
+                            <span>📋 복사</span>
+                            <span className={`relative inline-block w-9 h-5 rounded-full transition-colors ${showCopyToggle ? 'bg-sky-400' : 'bg-slate-400/70'}`}>
+                              <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${showCopyToggle ? 'left-[1.125rem]' : 'left-0.5'}`} />
+                            </span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            isManualEditUnlockedRef.current = true;
-                            setIsResultLocked(false);
-                          }}
-                          className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-bold border border-slate-500/80 transition"
+                      {showCopyToggle && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 sm:gap-2 rounded-xl bg-slate-800/60 border border-slate-600 px-2 py-2 sm:px-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyReportTable(savedDayMetrics)}
+                            className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-extrabold border border-sky-500 shadow-sm transition"
+                          >
+                            {copiedKey === 'dailyTable' ? '✔️ 복사됨!' : '📋 표 복사'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyCellValues([0, 1, 2].map((i) => savedDayMetrics.currInd[i]), 'h', '산업')}
+                            className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
+                          >
+                            {copiedKey === 'cell-산업' ? '✔️ 복사됨!' : '산업 복사'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyCellValues([0, 1, 2].map((i) => (isValidNum(savedDayMetrics.currGen[i]) ? fmtDec2Plain(savedDayMetrics.currGen[i]) : '')), 'h', '일반')}
+                            className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
+                          >
+                            {copiedKey === 'cell-일반' ? '✔️ 복사됨!' : '일반 복사'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyCellValues([savedDayMetrics.water.curr], 'h', '물')}
+                            className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
+                          >
+                            {copiedKey === 'cell-물' ? '✔️ 복사됨!' : '물 복사'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 📝 특이사항 (날짜별 저장 · 다른 기기 동기화) */}
+                    <div className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label htmlFor="gunchim-day-note" className="text-sm sm:text-base font-extrabold text-slate-800">
+                          📝 특이사항
+                        </label>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            noteStatus === 'saved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : noteStatus === 'saving' || noteStatus === 'dirty'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
                         >
-                          ✏️ 검침값 수정하기
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyReportTable(savedDayMetrics)}
-                          className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-extrabold border border-sky-500 shadow-sm transition"
-                        >
-                          {copiedKey === 'dailyTable' ? '✔️ 복사됨!' : '📋 표 복사'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyCellValues([0, 1, 2].map((i) => savedDayMetrics.currInd[i]), 'h', '산업')}
-                          className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
-                        >
-                          {copiedKey === 'cell-산업' ? '✔️ 복사됨!' : '산업 복사'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyCellValues([0, 1, 2].map((i) => (isValidNum(savedDayMetrics.currGen[i]) ? fmtDec2Plain(savedDayMetrics.currGen[i]) : '')), 'h', '일반')}
-                          className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
-                        >
-                          {copiedKey === 'cell-일반' ? '✔️ 복사됨!' : '일반 복사'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyCellValues([savedDayMetrics.water.curr], 'h', '물')}
-                          className="px-3.5 py-2 rounded-xl bg-slate-600 hover:bg-slate-500 text-white text-xs sm:text-sm font-extrabold border border-slate-500/80 transition"
-                        >
-                          {copiedKey === 'cell-물' ? '✔️ 복사됨!' : '물 복사'}
-                        </button>
+                          {noteStatus === 'saving'
+                            ? '저장 중…'
+                            : noteStatus === 'dirty'
+                            ? '입력 중…'
+                            : noteStatus === 'saved'
+                            ? '저장됨'
+                            : noteStatus === 'local'
+                            ? '이 기기에 저장됨'
+                            : '내용 없음'}
+                        </span>
                       </div>
+                      <textarea
+                        id="gunchim-day-note"
+                        rows={2}
+                        value={noteYmd === savedDayMetrics.ymd ? noteDraft : ''}
+                        onChange={handleNoteChange}
+                        onBlur={flushDayNote}
+                        placeholder="특이사항을 입력하세요..."
+                        className="w-full rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none px-3 py-2 text-sm sm:text-base leading-relaxed font-medium text-slate-800 placeholder-slate-400 resize-y"
+                      />
                     </div>
 
                     <div className="p-3 sm:p-6 overflow-x-auto bg-slate-50/60">
