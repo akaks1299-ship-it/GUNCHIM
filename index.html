@@ -4494,7 +4494,8 @@
         const isLocalOnly = cloudCfg.mode !== 'rtdb' || !cloudCfg.rtdbUrl;
         const ok = await saveCloudPatch({ dayNotes: { [ymd]: val } }, { summaryNote: `특이사항 저장: ${ymd}`, silent: true });
         if (ymd === noteYmdRef.current && noteDraftRef.current === nextText) {
-          setNoteStatus(isLocalOnly ? 'local' : (ok ? 'saved' : 'local'));
+          if (!nextText) setNoteStatus('idle');   // 다 지우면 '내용 없음'
+          else setNoteStatus(isLocalOnly ? 'local' : (ok ? 'saved' : 'local'));
         }
       }, [cloudCfg, saveCloudPatch]);
 
