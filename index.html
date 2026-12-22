@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>월 검침 통합 관리 시스템</title>
+  <title>검침 v11</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">월 검침 통합 관리 시스템</div>
+      <div style="font-size:18px;font-weight:800">검침 v11</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = '2026-12-22.1'; // 화면에 표시해 휴대폰 캐시 구버전인지 확인할 수 있게 한다
+    const APP_VERSION = 'v11'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -2582,7 +2582,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>월 검침 통합 관리 시스템</title>',
+        '  <title>검침 v11</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5073,13 +5073,13 @@
                 />
                 <div className="min-w-0">
                   <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate flex items-center gap-1.5">
-                    <span>월 검침 통합 관리 시스템</span>
+                    <span>검침</span>
+                    <span className="text-[11px] sm:text-xs font-bold text-slate-300">{APP_VERSION}</span>
                   </h1>
                   <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300">
                     {lastSavedNote
                       ? `최근: ${lastSavedNote} (${lastSyncedAt || '완료'})`
                       : '산업(×1) · 일반(×720) · 지하수'}
-                    {` · v${APP_VERSION}`}
                   </p>
                 </div>
                 <button
@@ -5129,7 +5129,7 @@
                       적용
                     </button>
                   )}
-                  <span className="ml-1 shrink-0 hidden sm:inline text-[10px] sm:text-[11px] px-0.5 sm:px-1.5 py-0.5 rounded bg-slate-900/60 font-bold">
+                  <span className="ml-1 shrink-0 inline-flex text-[10px] sm:text-[11px] px-0.5 sm:px-1.5 py-0.5 rounded bg-slate-900/60 font-bold">
                     {syncStatus === 'synced' ? (
                       <span className="text-emerald-300">🟢<span className="hidden sm:inline"> 연동</span></span>
                     ) : syncStatus === 'saving' || syncStatus === 'connecting' ? (
@@ -5160,24 +5160,6 @@
 
                 <button
                   type="button"
-                  onClick={() => setShowDeployModal(true)}
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
-                >
-                  🔗 연동
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowBackupModal(true)}
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
-                  title="백업·복원"
-                >
-                  <span className="sm:hidden">🗄️ 백업</span>
-                  <span className="hidden sm:inline">🗄️ 백업·복원</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={openMenuModal}
                   className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                   title="경남연구원 주간식단표 보기"
@@ -5185,7 +5167,6 @@
                   <span className="sm:hidden">🍱 식단</span>
                   <span className="hidden sm:inline">🍱 식단표</span>
                 </button>
-
                 <button
                   type="button"
                   onClick={openDutyModal}
@@ -5194,7 +5175,13 @@
                 >
                   📅 당직
                 </button>
-
+                <a
+                  href={NAS_URL}
+                  title="경남회관 NAS로 이동"
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
+                >
+                  📁 NAS
+                </a>
                 <a
                   href={GOOGLE_SHEET_URL}
                   target="_blank"
@@ -5204,14 +5191,22 @@
                   <span className="sm:hidden">📗 시트</span>
                   <span className="hidden sm:inline">📗 구글시트</span>
                 </a>
-
-                <a
-                  href={NAS_URL}
-                  title="경남회관 NAS로 이동"
-                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
+                <button
+                  type="button"
+                  onClick={() => setShowDeployModal(true)}
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
                 >
-                  📁 NAS
-                </a>
+                  🔗 연동
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBackupModal(true)}
+                  className="shrink-0 w-[calc((100%-28px)/5)] sm:w-auto sm:flex-none flex items-center justify-center h-8 sm:h-auto min-w-0 px-1 py-1.5 sm:px-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 border border-slate-500/70 shadow-sm transition text-[11px] sm:text-xs font-extrabold"
+                  title="백업·복원"
+                >
+                  <span className="sm:hidden">🗄️ 백업</span>
+                  <span className="hidden sm:inline">🗄️ 백업·복원</span>
+                </button>
               </div>
             </div>
 
