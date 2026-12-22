@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v13</title>
+  <title>검침 v14</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v13</div>
+      <div style="font-size:18px;font-weight:800">검침 v14</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v13'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v14'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -2582,7 +2582,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v13</title>',
+        '  <title>검침 v14</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -3260,6 +3260,15 @@
       const [waterFixed, setWaterFixed] = useState(null);       // 지하수: 앞자리 고정값(십의 자리부터 입력 모드)
       const [indSel, setIndSel] = useState([[], [], []]);            // 산업용: 선택한 더하기 값(칸별)
       const [tempSlot, setTempSlot] = useState(0);
+      const tempSlotManualAtRef = useRef(0);   // 시간대를 수동으로 고른 시각(ms) — 직후 10분은 자동 전환이 방해하지 않음
+      // 현재 시각(KST) 기준 시간대: 지난 시간대 중 마지막 것, 9시 전이면 9시
+      const slotIndexForNow = () => {
+        const h = getKSTParts().hour;
+        let idx = 0;
+        TEMP_SLOTS.forEach((sh, i) => { if (h >= sh) idx = i; });
+        return idx;
+      };
+      const pickTempSlot = (i) => { tempSlotManualAtRef.current = Date.now(); setTempSlot(i); };
       const [tempYmd, setTempYmd] = useState(() => getKSTParts().ymd);   // 변압기 온도 날짜: 실제 달력 날짜(자정에 넘어감)
       const [formTemp, setFormTemp] = useState(() => emptyTemp());
       const [outStatus, setOutStatus] = useState('');
@@ -4334,6 +4343,29 @@
         }
       }, [syncCode, tempYmd, workspace.tempByDate]);
 
+      // 변압기 탭을 열 때(또는 오늘 날짜로 바꿀 때) 현재 시각에 맞는 시간대를 자동 선택한다. 과거 날짜는 건드리지 않는다.
+      useEffect(() => {
+        if (activeTab !== 'temp') return;
+        if (tempYmd !== getKSTParts().ymd) return;
+        tempSlotManualAtRef.current = 0;
+        setTempSlot(slotIndexForNow());
+      }, [activeTab, tempYmd]);
+
+      // 탭이 열려 있는 동안 다음 시간대가 되면 선택이 자동으로 넘어간다.
+      // 단, 수동으로 고른 지 10분이 안 됐으면 방해하지 않고, 뒤로 되돌리지도 않는다.
+      useEffect(() => {
+        if (activeTab !== 'temp') return;
+        const check = () => {
+          if (tempYmd !== getKSTParts().ymd) return;   // 과거 날짜는 자동 전환 없음
+          if (Date.now() - tempSlotManualAtRef.current < 10 * 60 * 1000) return;
+          const target = slotIndexForNow();
+          if (target > tempSlot) setTempSlot(target);
+        };
+        const timer = setInterval(check, 30000);
+        document.addEventListener('visibilitychange', check);
+        return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+      }, [activeTab, tempYmd, tempSlot]);
+
       // 기준(전값) 계산: 9시 = 가장 가까운 이전 기록(전일 21시 우선) → 없으면 기준값, 그 외 = 앞 시간대 값
       const findLastTemp = (key, beforeYmd) => {
         let ymd = beforeYmd;
@@ -4533,7 +4565,8 @@
         );
         if (ok) {
           showToastMsg(`${mNum}월 ${tempDayNum}일 ${TEMP_SLOTS[savedSlot]}시 변압기 온도가 저장되었습니다.${autoFilled > 0 ? ` (입력 안 한 ${autoFilled}개는 직전 값으로 저장)` : ''}`);
-          if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);   // 21시는 그 화면에 그대로 유지
+          tempSlotManualAtRef.current = 0;
+          if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);   // 저장 후 다음 시간대로 이동 (21시는 그 화면에 그대로 유지)
         }
       };
 
@@ -4678,11 +4711,16 @@
             workspaceRef.current = updated;
             return updated;
           });
+          // 지금 보고 있는 시간대가 자동 저장됐으면 저장 완료 후 다음 시간대로 넘긴다 (수동 선택 직후 10분은 제외, 과거 날짜 제외)
+          let advanceAfterAutoSave = false;
           // 입력 화면에 열려 있는 날이면 자동 저장된 시간대 값을 화면에도 반영
           if (slotsChanged[tempYmd]) {
             const e = ents[tempYmd];
             const wxOnly = wxOnlyChanged[tempYmd] || [];
             const fullSlots = slotsChanged[tempYmd].filter((i) => !wxOnly.includes(i)); // 변압기 자동 저장이 있었던 시간대만 변압기 값·auto까지 반영
+            advanceAfterAutoSave = fullSlots.includes(tempSlot)
+              && tempYmd === getKSTParts().ymd
+              && Date.now() - tempSlotManualAtRef.current >= 10 * 60 * 1000;
             setFormTemp((prev) => {
               const next = { ...prev };
               ['t200', 't250', 't600', 'auto'].forEach((k) => {
@@ -4699,6 +4737,7 @@
           if (wxList.length > 0) noteParts.push(`실외온도·날씨 빈칸 자동 보정 (${wxList.join(', ')})`);
           const ok = await saveCloudPatch({ tempEntries: patch }, { summaryNote: noteParts.join(' · '), silent: true });
           if (ok !== false) {
+            if (advanceAfterAutoSave && tempSlot < TEMP_SLOTS.length - 1) setTempSlot(tempSlot + 1);
             if (autoList.length > 0) showToastMsg(`${autoList.join(', ')} 변압기 온도가 1시간 안에 입력되지 않아 전값으로 자동 저장했습니다.`, 'warn');
             else if (wxList.length > 0) showToastMsg('날씨/실외온도 빈칸을 자동으로 채웠습니다.');
           }
@@ -6181,7 +6220,7 @@
                         <button
                           key={h}
                           type="button"
-                          onClick={() => setTempSlot(i)}
+                          onClick={() => pickTempSlot(i)}
                           className={`py-2 rounded-xl text-sm font-extrabold border ${
                             tempSlot === i ? 'bg-rose-600 border-rose-600 text-white shadow' : slotDone(i) ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-white border-slate-300 text-slate-700'
                           }`}
@@ -6267,7 +6306,7 @@
                         </thead>
                         <tbody>
                           {TEMP_SLOTS.map((h, i) => (
-                            <tr key={h} onClick={() => setTempSlot(i)} className={`cursor-pointer ${tempSlot === i ? 'bg-rose-50 font-bold' : 'bg-white'}`}>
+                            <tr key={h} onClick={() => pickTempSlot(i)} className={`cursor-pointer ${tempSlot === i ? 'bg-rose-50 font-bold' : 'bg-white'}`}>
                               <td className="border border-slate-200 px-2 py-1.5 font-extrabold bg-slate-50">{h}시</td>
                               {TEMP_TRAFOS.map((tr) => (
                                 <td key={tr.key} className="border border-slate-200 px-2 py-1.5 font-mono">{isValidNum(formTemp[tr.key][i]) ? formTemp[tr.key][i] : '-'}</td>
