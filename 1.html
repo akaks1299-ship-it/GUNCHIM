@@ -4250,11 +4250,15 @@
       useEffect(() => {
         if (activeTab !== 'temp') return;
         const k = `${syncCode}-${tempYmd}`;
-        if (outAutoKeyRef.current === k) return;
-        outAutoKeyRef.current = k;
-        setOutStatus('');
+        if (outAutoKeyRef.current !== k) {
+          outAutoKeyRef.current = k;
+          setOutStatus('');
+        }
         const timer = setTimeout(() => fetchOutdoor(tempYmd, false), 400);
-        return () => clearTimeout(timer);
+        // 탭을 열어둔 채 다음 시간대(9·12·15·18·21시)가 되면 그 시간대 실외온도·날씨도 채워지도록 1분마다 다시 확인한다.
+        // 이미 다 찬 시간대는 fetchOutdoor가 API를 호출하지 않고 바로 돌아간다.
+        const interval = setInterval(() => fetchOutdoor(tempYmd, false), 60 * 1000);
+        return () => { clearTimeout(timer); clearInterval(interval); };
       }, [activeTab, syncCode, tempYmd]);
 
       const handleSaveTemp = async (override) => {
@@ -4274,6 +4278,50 @@
           });
           srcTemp = next;
           if (autoFilled > 0) setFormTemp(next);
+        }
+        // [실외온도·날씨 함께 저장] 이 시간대의 실외온도·날씨가 아직 비어 있으면 저장 직전에 불러와 함께 저장한다.
+        // 탭을 열어둔 채 정각이 됐거나 날씨 응답이 오기 전에 저장하면 빈칸으로 저장되던 문제 방지.
+        // 최대 5초만 기다리고, 실패하면 변압기 온도만 먼저 저장한다 (빈칸은 자동 보정이 나중에 채움).
+        {
+          const slotHour = TEMP_SLOTS[savedSlot];
+          const nowK = getKSTParts();
+          const slotDue = tempYmd < nowK.ymd || (tempYmd === nowK.ymd && slotHour <= nowK.hour);
+          const outArr = srcTemp.out || ['', '', '', '', ''];
+          const wxArr = srcTemp.wx || ['', '', '', '', ''];
+          if (slotDue && (!isValidNum(outArr[savedSlot]) || !wxArr[savedSlot])) {
+            setOutStatus('loading');
+            const wxd = await Promise.race([
+              fetchWeatherDay(tempYmd),
+              new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+            ]);
+            if (wxd) {
+              const next = {
+                ...srcTemp,
+                out: [...outArr],
+                wx: [...wxArr],
+                rain: [...(srcTemp.rain || ['', '', '', '', ''])],
+              };
+              if (!isValidNum(next.out[savedSlot]) && wxd.temp[slotHour] !== undefined) {
+                next.out[savedSlot] = String(roundTemp(wxd.temp[slotHour]));
+              }
+              if (!next.wx[savedSlot] && wxd.code[slotHour] !== undefined) {
+                next.wx[savedSlot] = wmoLabel(wxd.code[slotHour]);
+                if (isRainCode(wxd.code[slotHour]) && wxd.precip[slotHour] !== undefined) {
+                  next.rain[savedSlot] = String(roundTemp(wxd.precip[slotHour]));
+                }
+              }
+              srcTemp = next;
+              setFormTemp((prev) => ({
+                ...prev,
+                out: prev.out.map((v, i) => (i === savedSlot ? next.out[savedSlot] : v)),
+                wx: prev.wx.map((v, i) => (i === savedSlot ? next.wx[savedSlot] : v)),
+                rain: prev.rain.map((v, i) => (i === savedSlot ? next.rain[savedSlot] : v)),
+              }));
+              setOutStatus('ok');
+            } else {
+              setOutStatus('fail');
+            }
+          }
         }
         const cleaned = {};
         ['t200', 't250', 't600', 'out'].forEach((k) => {
