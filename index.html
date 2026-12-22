@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v14</title>
+  <title>검침 v15</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v14</div>
+      <div style="font-size:18px;font-weight:800">검침 v15</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v14'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v15'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -505,6 +505,140 @@
           ...metaPatch,
         },
       };
+    }
+
+    // =========================================================================
+    // 백업 복원 병합: 백업에 실제로 들어 있는 항목만 덮어쓰고, 없는 항목은 기존 데이터를 유지한다.
+    // (한 달치만 든 백업을 복원해도 다른 달 데이터가 통째로 사라지지 않게 하기 위함)
+    // =========================================================================
+    function hasRestoreValue(v) {
+      if (v === null || v === undefined || v === false || v === '' || v === '-') return false;
+      if (Array.isArray(v)) return v.some(hasRestoreValue);
+      if (typeof v === 'object') {
+        // 저장 시각만 있는 항목은 빈 항목으로 본다
+        return Object.entries(v).some(([k, val]) => k !== 'savedAt' && k !== 'updatedAt' && hasRestoreValue(val));
+      }
+      return true; // 숫자 0도 실제 값으로 본다
+    }
+
+    // 기초지침·월말마감처럼 칸이 나뉜 값은 백업에 값이 있는 칸만 교체하고 빈 칸은 기존 값을 유지한다.
+    function mergeRestoreFields(current, backup) {
+      if (!hasRestoreValue(backup)) {
+        return current === undefined ? undefined : JSON.parse(JSON.stringify(current));
+      }
+      if (Array.isArray(backup)) {
+        const result = Array.isArray(current) ? JSON.parse(JSON.stringify(current)) : [];
+        backup.forEach((val, i) => {
+          if (hasRestoreValue(val)) result[i] = mergeRestoreFields(result[i], val);
+        });
+        return result;
+      }
+      if (typeof backup === 'object') {
+        const result =
+          current && typeof current === 'object' && !Array.isArray(current)
+            ? JSON.parse(JSON.stringify(current))
+            : {};
+        Object.entries(backup).forEach(([k, val]) => {
+          if (hasRestoreValue(val)) result[k] = mergeRestoreFields(result[k], val);
+        });
+        return result;
+      }
+      return backup;
+    }
+
+    // 현재 작업공간에 백업 내용을 병합한 결과와, 서버에 보낼 변경분(patch)을 함께 만든다.
+    // patch에는 백업으로 바뀐 항목만 들어가므로, 서버의 다른 달 데이터는 건드리지 않는다.
+    function mergeRestoreWorkspace(currentWs, backupWs) {
+      const merged = JSON.parse(JSON.stringify(currentWs || createInitialWorkspace()));
+      merged.months = merged.months || {};
+      merged.waterByDate = merged.waterByDate || {};
+      merged.tempByDate = merged.tempByDate || {};
+      merged.dutyLeaves = merged.dutyLeaves || {};
+      merged.dayNotes = merged.dayNotes || {};
+      const patch = {
+        dayEntries: {},
+        waterEntries: {},
+        tempEntries: {},
+        baseEntries: {},
+        monthEndEntries: {},
+        dutyLeaves: {},
+        dayNotes: {},
+      };
+      const now = Date.now();
+      const backup = backupWs || {};
+
+      Object.entries(backup.months || {}).forEach(([ym, bMonth]) => {
+        if (!bMonth || typeof bMonth !== 'object') return;
+        const existing = merged.months[ym] || createEmptyMonthStruct();
+        const meaningfulDays = Object.entries(bMonth.days || {}).filter(([, dObj]) => hasRestoreValue(dObj));
+        if (meaningfulDays.length > 0) {
+          // 일별 검침이 든 달은 그 달만 백업 내용으로 교체한다.
+          // 기초지침·월말마감은 백업의 빈 칸이 기존 값을 지우지 않게 칸 단위로 병합한다.
+          const days = {};
+          meaningfulDays.forEach(([d, dObj]) => {
+            days[d] = JSON.parse(JSON.stringify(dObj));
+            patch.dayEntries[`${ym}-${String(d).padStart(2, '0')}`] = {
+              ind: dObj.ind || ['', '', ''],
+              gen: dObj.gen || ['', '', ''],
+            };
+          });
+          // 백업에 없는 날짜는 서버에서도 지워져야 다음 동기화 때 되살아나지 않는다.
+          Object.keys(existing.days || {}).forEach((d) => {
+            if (!days[d]) patch.dayEntries[`${ym}-${String(d).padStart(2, '0')}`] = { deleted: true };
+          });
+          merged.months[ym] = {
+            ...existing,
+            base: mergeRestoreFields(existing.base, bMonth.base) || existing.base,
+            days,
+            monthEnd: mergeRestoreFields(existing.monthEnd, bMonth.monthEnd) || existing.monthEnd,
+          };
+          patch.baseEntries[ym] = merged.months[ym].base;
+          patch.monthEndEntries[ym] = merged.months[ym].monthEnd;
+        } else if (hasRestoreValue(bMonth.monthEnd)) {
+          // 일별 검침은 없고 월말마감만 든 달은 월말마감·기초지침 칸만 병합한다.
+          merged.months[ym] = {
+            ...existing,
+            base: mergeRestoreFields(existing.base, bMonth.base) || existing.base,
+            monthEnd: mergeRestoreFields(existing.monthEnd, bMonth.monthEnd) || existing.monthEnd,
+          };
+          patch.baseEntries[ym] = merged.months[ym].base;
+          patch.monthEndEntries[ym] = merged.months[ym].monthEnd;
+        }
+        // 일별·월말 데이터가 없는 달(자동 생성된 빈 달 등)은 기존 달을 건드리지 않는다.
+      });
+
+      // 날짜 단위 데이터(지하수·변압기·당직/휴가·특이사항)는 백업에 있는 날짜만 교체한다.
+      Object.entries(backup.waterByDate || {}).forEach(([ymd, val]) => {
+        if (!isValidNum(val)) return;
+        merged.waterByDate[ymd] = Number(val);
+        patch.waterEntries[ymd] = Number(val);
+      });
+      Object.entries(backup.tempByDate || {}).forEach(([ymd, val]) => {
+        if (!hasRestoreValue(val)) return;
+        // 복원한 값이 다른 기기의 옛 값에 밀리지 않게 저장 시각을 지금으로 갱신한다.
+        const entry = { ...normTemp(val), savedAt: now };
+        merged.tempByDate[ymd] = entry;
+        patch.tempEntries[ymd] = entry;
+      });
+      Object.entries(backup.dutyLeaves || {}).forEach(([ymd, val]) => {
+        if (!val || !Array.isArray(val.items) || val.items.length === 0) return;
+        const entry = { items: JSON.parse(JSON.stringify(val.items)), updatedAt: now };
+        merged.dutyLeaves[ymd] = entry;
+        patch.dutyLeaves[ymd] = entry;
+      });
+      Object.entries(backup.dayNotes || {}).forEach(([ymd, val]) => {
+        const text = val && typeof val.text === 'string' ? val.text : '';
+        if (!text) return;
+        const entry = { text, updatedAt: now };
+        merged.dayNotes[ymd] = entry;
+        patch.dayNotes[ymd] = entry;
+      });
+
+      if (!merged.lastAutoBackupDate && backup.lastAutoBackupDate) {
+        merged.lastAutoBackupDate = backup.lastAutoBackupDate;
+      }
+      merged.version = Math.max(Number(merged.version) || 0, Number(backup.version) || 0) || merged.version;
+      return { workspace: merged, patch };
     }
 
     // =========================================================================
@@ -2582,7 +2716,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v14</title>',
+        '  <title>검침 v15</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -3837,7 +3971,7 @@
             return true;
           } catch (err) {
             setSyncStatus('offline');
-            // 전체 교체(복원)는 대기열에 넣지 않는다. 그 외 실패는 보관했다가 연결 시 재전송한다.
+            // 전체 교체 저장은 대기열에 넣지 않는다. 병합 복원을 포함한 그 외 실패는 보관했다가 연결 시 재전송한다.
             if (!replaceAll && !fromOutbox) queueOutbox(patchObj, summaryNote);
             if (!silent) {
               showToastMsg('이 기기에 저장되었습니다. 연결되면 자동으로 서버에 전송됩니다.', 'warn');
@@ -4936,7 +5070,8 @@
               `포함된 달: ${monthKeys.length}개${monthKeys.length ? ` (${monthKeys[0]} ~ ${monthKeys[monthKeys.length - 1]})` : ''}`,
               `전기 검침 ${dayCount}일 · 지하수 ${waterCount}일 · 변압기 ${tempCount}일`,
               '',
-              '현재 전체 데이터를 이 파일 내용으로 교체합니다.',
+              '백업에 있는 달만 덮어쓰고, 나머지 기존 데이터는 그대로 유지됩니다.',
+              '변압기·당직/휴가·특이사항도 백업에 있는 날짜만 교체됩니다.',
               '복원 직전 상태는 스냅샷으로 자동 보관됩니다.',
             ];
             setConfirmDialog({
@@ -4951,16 +5086,24 @@
                     createSnapshot('JSON 복원 직전 자동 보관');
                     isDirtyInputRef.current = false;
                     isManualEditUnlockedRef.current = false;
-                    const normalized = ensureMonthAndCarryover(targetWs, selectedYm);
+                    // 전체 교체가 아니라 병합 복원: 백업에 있는 항목만 덮어쓰고 나머지는 유지한다.
+                    // 서버에도 바뀐 항목만 patch로 보내 다른 달 데이터를 건드리지 않는다.
+                    const { workspace: mergedWs, patch } = mergeRestoreWorkspace(workspaceRef.current, targetWs);
+                    const normalized = ensureMonthAndCarryover(mergedWs, selectedYm);
+                    Object.keys(patch.baseEntries).forEach((ym) => {
+                      if (normalized.months[ym]) patch.baseEntries[ym] = normalized.months[ym].base;
+                    });
+                    Object.keys(patch.monthEndEntries).forEach((ym) => {
+                      if (normalized.months[ym]) patch.monthEndEntries[ym] = normalized.months[ym].monthEnd;
+                    });
                     setWorkspace(normalized);
                     workspaceRef.current = normalized;
-                    const fullDoc = serializeWorkspaceToCloudDoc(normalized, { lastSavedNote: 'JSON 백업 복원됨' });
-                    const ok = await saveCloudPatch(fullDoc, { summaryNote: 'JSON 백업 복원됨', replaceAll: true });
+                    const ok = await saveCloudPatch(patch, { summaryNote: 'JSON 백업 병합 복원됨' });
                     setShowBackupModal(false);
                     showToastMsg(
                       ok
-                        ? '백업 파일로부터 전체 데이터를 복원했습니다.'
-                        : '이 기기에는 복원됐지만 서버 저장이 실패했습니다. 연결을 확인해 주세요.',
+                        ? '백업에 있는 항목만 복원했습니다. 나머지 기존 데이터는 그대로입니다.'
+                        : '이 기기에는 복원됐지만 서버 전송이 밀려 있습니다. 연결되면 자동으로 전송됩니다.',
                       ok ? 'success' : 'warn'
                     );
                   },
@@ -7308,6 +7451,7 @@
                     <h4 className="text-sm font-extrabold mb-1">1. 수동 파일 백업 / 복원 (JSON 전체 데이터)</h4>
                     <p className="text-xs text-slate-600 mb-3">
                       모든 월의 전기·지하수·월말마감 데이터를 JSON 파일로 즉시 저장하거나 복원합니다.
+                      복원할 때는 백업에 있는 달만 덮어쓰고 나머지 기존 데이터는 그대로 유지됩니다.
                     </p>
                     <div className="flex flex-wrap gap-2.5">
                       <button
@@ -7366,24 +7510,34 @@
                                 onClick={() =>
                                   setConfirmDialog({
                                     title: '스냅샷 복원 확인',
-                                    message: `[${snap.kstDate} ${snap.kstTime} - ${snap.label}] 시점으로 복원하시겠습니까?`,
+                                    message:
+                                      `[${snap.kstDate} ${snap.kstTime} - ${snap.label}] 시점으로 복원하시겠습니까?\n` +
+                                      '백업에 있는 달만 덮어쓰고, 나머지 기존 데이터는 그대로 유지됩니다.\n' +
+                                      '복원 직전 상태는 스냅샷으로 자동 보관됩니다.',
                                     onConfirm: async () => {
                                       try {
                                         const parsed = JSON.parse(snap.payloadJson);
                                         createSnapshot('스냅샷 복원 직전 자동 보관');
                                         isDirtyInputRef.current = false;
                                         isManualEditUnlockedRef.current = false;
-                                        const normalized = ensureMonthAndCarryover(parsed, selectedYm);
+                                        // 전체 교체가 아니라 병합 복원: 스냅샷에 있는 항목만 덮어쓰고 나머지는 유지한다.
+                                        const { workspace: mergedWs, patch } = mergeRestoreWorkspace(workspaceRef.current, parsed);
+                                        const normalized = ensureMonthAndCarryover(mergedWs, selectedYm);
+                                        Object.keys(patch.baseEntries).forEach((ym) => {
+                                          if (normalized.months[ym]) patch.baseEntries[ym] = normalized.months[ym].base;
+                                        });
+                                        Object.keys(patch.monthEndEntries).forEach((ym) => {
+                                          if (normalized.months[ym]) patch.monthEndEntries[ym] = normalized.months[ym].monthEnd;
+                                        });
                                         setWorkspace(normalized);
                                         workspaceRef.current = normalized;
-                                        const fullDoc = serializeWorkspaceToCloudDoc(normalized, { lastSavedNote: '스냅샷 복원됨' });
-                                        const ok = await saveCloudPatch(fullDoc, { summaryNote: '스냅샷 복원됨', replaceAll: true });
+                                        const ok = await saveCloudPatch(patch, { summaryNote: '스냅샷 병합 복원됨' });
                                         setConfirmDialog(null);
                                         setShowBackupModal(false);
                                         showToastMsg(
                                           ok
-                                            ? '선택한 스냅샷으로 복원되었습니다.'
-                                            : '이 기기에는 복원됐지만 서버 저장이 실패했습니다. 연결을 확인해 주세요.',
+                                            ? '스냅샷에 있는 항목만 복원했습니다. 나머지 기존 데이터는 그대로입니다.'
+                                            : '이 기기에는 복원됐지만 서버 전송이 밀려 있습니다. 연결되면 자동으로 전송됩니다.',
                                           ok ? 'success' : 'warn'
                                         );
                                       } catch {
