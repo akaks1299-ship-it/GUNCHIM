@@ -134,6 +134,7 @@ self.addEventListener('push', (event) => {
     badge: './icon-192.png',
     tag: data.tag || 'plan-alarm',
     requireInteraction: true,
+    renotify: true,
     vibrate: [250, 100, 250],
     data: { url: data.url || './' },
   };
