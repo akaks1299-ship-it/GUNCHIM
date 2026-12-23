@@ -117,3 +117,42 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(cacheFirst(request));
   }
 });
+
+/* ---- 📱 폰 푸시 알림 (계획 알람 5분 전·10초 전) ----
+ * Worker 크론이 발송 시각에 보낸다. 앱이 닫혀 있어도 이 핸들러가 알림을 띄운다. */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || '⏰ 검침 알림';
+  const options = {
+    body: data.body || '',
+    icon: './icon-192.png',
+    badge: './icon-192.png',
+    tag: data.tag || 'plan-alarm',
+    requireInteraction: true,
+    vibrate: [250, 100, 250],
+    data: { url: data.url || './' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        if (client.url.includes(SCOPE_PATH) && 'focus' in client) {
+          await client.focus();
+          return;
+        }
+      }
+      await self.clients.openWindow(new URL(target, self.registration.scope).href);
+    })()
+  );
+});
