@@ -131,7 +131,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: data.body || '',
     icon: './icon-192.png',
-    badge: './icon-192.png',
+    badge: './badge.svg',
     tag: data.tag || 'plan-alarm',
     requireInteraction: true,
     vibrate: [250, 100, 250],
