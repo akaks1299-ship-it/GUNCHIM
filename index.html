@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v28</title>
+  <title>검침 v29</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v28</div>
+      <div style="font-size:18px;font-weight:800">검침 v29</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v28'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v29'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -442,6 +442,7 @@
             ws.months[ym].days[dayKey] = {
               ind: Array.isArray(entry.ind) ? entry.ind : ['', '', ''],
               gen: Array.isArray(entry.gen) ? entry.gen : ['', '', ''],
+              savedAt: entry.savedAt ? Number(entry.savedAt) : 0,
             };
           }
         });
@@ -507,7 +508,7 @@
         if (mObj.monthEnd) monthEndEntries[ym] = mObj.monthEnd;
         Object.entries(mObj.days || {}).forEach(([d, dObj]) => {
           const ymd = `${ym}-${String(d).padStart(2, '0')}`;
-          dayEntries[ymd] = { ind: dObj.ind || ['', '', ''], gen: dObj.gen || ['', '', ''] };
+          dayEntries[ymd] = { ind: dObj.ind || ['', '', ''], gen: dObj.gen || ['', '', ''], savedAt: dObj.savedAt ? Number(dObj.savedAt) : 0 };
         });
       });
       const waterEntries = {};
@@ -1968,17 +1969,34 @@
       }
       return segs;
     }
-    function LoadBandWindowBar({ endYmd, startTime }) {
+    function LoadBandWindowBar({ endYmd, startTime, startMs, endMs }) {
       const [hh, mm] = (startTime || '17:00').split(':').map(Number);
       const startHour = (Number.isFinite(hh) ? hh : 17) + (Number.isFinite(mm) ? mm : 0) / 60;
-      const segs = loadBandWindowSegments(endYmd, startHour);
+      const hasReal = Number(startMs) > 0 && Number(endMs) > Number(startMs);
+      const totalHours = hasReal ? (endMs - startMs) / 3600000 : 24;
+      const segs = hasReal ? (() => {
+        const out = [];
+        for (let t = startMs; t < endMs; t += 1800000) {
+          const info = loadBandInfo(new Date(t));
+          const p = getKSTParts(new Date(t));
+          const hour = p.hour + p.minute / 60;
+          const seg = info.segments.find(([a, b]) => hour >= a && hour < b);
+          const tt = seg ? seg[2] : 2;
+          const len = Math.min(0.5, (endMs - t) / 3600000);
+          const last = out[out.length - 1];
+          if (last && last.t === tt) last.len += len;
+          else out.push({ start: (t - startMs) / 3600000, len, t: tt, ms: t });
+        }
+        return out;
+      })() : loadBandWindowSegments(endYmd, startHour);
+      const fmtMs = (ms) => { const p = getKSTParts(new Date(ms)); return `${p.hour}:${String(p.minute).padStart(2, '0')}`; };
       const label = (h) => {
         const v = ((h % 24) + 24) % 24;
         return Number.isInteger(v) ? `${v}` : `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}`;
       };
       return (
         <div className="w-full">
-          <div className="text-[11px] font-extrabold text-slate-500">검침 구간 · 전날 {startTime} → 오늘 {startTime}</div>
+          <div className="text-[11px] font-extrabold text-slate-500">검침 구간 · {hasReal ? `전날 ${fmtMs(startMs)} 저장 → 오늘 ${fmtMs(endMs)} 저장` : `전날 ${startTime} → 오늘 ${startTime}`}</div>
           <div className="flex h-[22px] rounded-lg overflow-hidden mt-1.5">
             {segs.map((sg, i) => (
               <div key={i} title={`${LOAD_BAND_NAMES[sg.t]}`} style={{ flex: sg.len, background: ['#f59e0b', '#dc2626', '#475569'][sg.t] }} />
@@ -1986,11 +2004,11 @@
           </div>
           <div className="relative h-4 text-[10px] font-bold text-slate-400 mt-1 font-mono">
             {segs.map((sg, i) => {
-              const pct = (sg.start / 24) * 100;
+              const pct = (sg.start / totalHours) * 100;
               const cls = i === 0 ? '' : pct > 92 ? '-translate-x-full' : '-translate-x-1/2';
-              return <span key={i} className={`absolute whitespace-nowrap ${cls}`} style={{ left: `${pct}%` }}>{label(startHour + sg.start)}</span>;
+              return <span key={i} className={`absolute whitespace-nowrap ${cls}`} style={{ left: `${pct}%` }}>{hasReal ? fmtMs(sg.ms) : label(startHour + sg.start)}</span>;
             })}
-            <span className="absolute right-0 whitespace-nowrap">{label(startHour)}시</span>
+            <span className="absolute right-0 whitespace-nowrap">{hasReal ? fmtMs(endMs) : `${label(startHour)}시`}</span>
           </div>
         </div>
       );
@@ -3061,7 +3079,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v28</title>',
+        '  <title>검침 v29</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -4574,7 +4592,7 @@
         setWorkspace((prev) => {
           const currMonth = prev.months?.[selectedYm] || createEmptyMonthStruct();
           const nextDays = { ...(currMonth.days || {}) };
-          if (hasElec) nextDays[String(selectedDay)] = { ind: nextInd, gen: nextGen };
+          if (hasElec) nextDays[String(selectedDay)] = { ind: nextInd, gen: nextGen, savedAt: (doInd || doGen) ? Date.now() : (curEntry.savedAt || 0) };
           else delete nextDays[String(selectedDay)];
           const nextWater = { ...(prev.waterByDate || {}) };
           if (nextWaterVal !== null) nextWater[ymd] = nextWaterVal;
@@ -6152,7 +6170,7 @@
                           </div>
                         );
                       })()}
-                      <div className="mb-3 bg-white border border-slate-200 rounded-xl px-3 py-2.5"><LoadBandWindowBar endYmd={savedDayMetrics.ymd} startTime={loadPlanPref().target} /></div>
+                      <div className="mb-3 bg-white border border-slate-200 rounded-xl px-3 py-2.5">{(() => { const curE = workspace.months?.[savedDayMetrics.ym]?.days?.[String(savedDayMetrics.dayNum)]; const prevDate = new Date(Date.UTC(...savedDayMetrics.ymd.split('-').map((v, i) => i === 1 ? Number(v) - 1 : Number(v)))); prevDate.setUTCDate(prevDate.getUTCDate() - 1); const prevYm = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, '0')}`; const prevE = workspace.months?.[prevYm]?.days?.[String(prevDate.getUTCDate())]; return <LoadBandWindowBar endYmd={savedDayMetrics.ymd} startTime={loadPlanPref().target} startMs={prevE?.savedAt || 0} endMs={curE?.savedAt || 0} />; })()}</div>
                       <table style={{ userSelect: 'text', WebkitUserSelect: 'text', WebkitTouchCallout: 'default' }} className="w-full border-collapse bg-white shadow-sm rounded-xl text-sm sm:text-lg select-text">
                         <thead>
                           <tr className="bg-slate-100 text-slate-900 font-extrabold">
