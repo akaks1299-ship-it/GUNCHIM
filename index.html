@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v26</title>
+  <title>검침 v27</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v26</div>
+      <div style="font-size:18px;font-weight:800">검침 v27</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v26'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v27'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -105,15 +105,27 @@
     // 계절별 부하 시간대 (한전 계시별, 2026 개편 기준): 중간부하·최대부하·경부하
     const LOAD_BAND_NAMES = ['중간부하', '최대부하', '경부하'];
     function loadBandInfo(date = new Date()) {
-      const month = getKSTParts(date).month;
+      const p = getKSTParts(date);
+      const month = p.month;
       // segments: [시작시, 끝시, 부하번호(0중간 1최대 2경)]
+      let info;
       if (month >= 11 || month <= 2) {
-        return { season: '겨울철', bands: ['08~09·12~16·19~22시', '09~12·16~19시', '22~08시'],
-          segments: [[0,8,2],[8,9,0],[9,12,1],[12,16,0],[16,19,1],[19,22,0],[22,24,2]] };
+        info = { season: '겨울철', segments: [[0,8,2],[8,9,0],[9,12,1],[12,16,0],[16,19,1],[19,22,0],[22,24,2]] };
+      } else {
+        info = { season: month >= 6 && month <= 8 ? '여름철' : '봄·가을철',
+          segments: [[0,8,2],[8,15,0],[15,21,1],[21,22,0],[22,24,2]] };
       }
-      const season = month >= 6 && month <= 8 ? '여름철' : '봄·가을철';
-      return { season, bands: ['08~15·21~22시', '15~21시', '22~08시'],
-        segments: [[0,8,2],[8,15,0],[15,21,1],[21,22,0],[22,24,2]] };
+      // 토요일은 최대부하를 중간부하로, 공휴일(일요일 포함)은 하루 종일 경부하로 계량
+      const dow = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
+      const holiday = typeof DUTY_HOLIDAYS !== 'undefined' ? DUTY_HOLIDAYS[p.ymd] : '';
+      if (dow === 0 || holiday) {
+        info.segments = [[0, 24, 2]];
+        info.note = holiday ? `공휴일(${holiday}) · 하루 종일 경부하` : '일요일 · 하루 종일 경부하';
+      } else if (dow === 6) {
+        info.segments = info.segments.map(([a, b, t]) => [a, b, t === 1 ? 0 : t]);
+        info.note = '토요일 · 최대부하는 중간부하로 계산';
+      }
+      return info;
     }
 
     // 업무일(검침일) 기준: 오전 9시(KST)에 날짜가 바뀐다
@@ -2051,7 +2063,7 @@
               </div>
             )}
             <div className="w-full">
-              <div className="text-[11px] font-extrabold text-slate-500">{loadBandInfo().season} 시간대 · 지금 {LOAD_BAND_NAMES[(loadBandInfo().segments.find(([a, b]) => { const h = getKSTParts().hour + getKSTParts().minute / 60; return h >= a && h < b; }) || [0, 0, 2])[2]]}</div>
+              <div className="text-[11px] font-extrabold text-slate-500">{loadBandInfo().season} 시간대{loadBandInfo().note ? ` · ${loadBandInfo().note}` : ''} · 지금 {LOAD_BAND_NAMES[(loadBandInfo().segments.find(([a, b]) => { const h = getKSTParts().hour + getKSTParts().minute / 60; return h >= a && h < b; }) || [0, 0, 2])[2]]}</div>
               <div className="relative mt-1.5">
                 <div className="flex h-[22px] rounded-lg overflow-hidden">
                   {loadBandInfo().segments.map(([a, b, t], i) => (
@@ -3003,7 +3015,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v26</title>',
+        '  <title>검침 v27</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
