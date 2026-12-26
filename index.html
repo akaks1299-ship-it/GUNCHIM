@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v19</title>
+  <title>검침 v22</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v19</div>
+      <div style="font-size:18px;font-weight:800">검침 v22</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,8 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v21'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v22'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -1862,6 +1863,12 @@
         if (!missed) planAlarmFire('10s');
         meterEmit();
       }
+      // 시작 시각이 지나면 알람 표시를 자동으로 닫는다
+      if (planAlarm.s0 && now >= planAlarm.s0) {
+        const banner = document.getElementById('plan-alarm-banner');
+        if (banner) banner.remove();
+        clearPlanAlarm();
+      }
     }, 500);
 
     // ---- 🔔 정시 소리 알림: 매일 정해진 시각(한국시간)에 '딩동' 소리 (이 페이지가 열려 있을 때) ----
@@ -2158,7 +2165,7 @@
               </div>
               {alarmOn && (
                 <div className="flex items-center gap-2 rounded-lg bg-blue-50 border border-blue-300 px-2.5 py-1.5 text-[11px] font-extrabold text-blue-900">
-                  <span>🔔 {fmtHMS(planAlarm.s0)} 시작 · {planAlarm.fired ? `${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림` : `${fmtHMS(planAlarm.fireAt)} (5분 전) · ${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림`}</span>
+                  <span>🔔 {fmtHMS(planAlarm.s0)} 시작 · 남은 시간 {fmtDur(Math.max(0, (planAlarm.s0 - now) / 1000))} · {planAlarm.fired ? `${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림` : `${fmtHMS(planAlarm.fireAt)} (5분 전) · ${fmtHMS(planAlarm.fireAt2)} (10초 전) 알림`}</span>
                   <button type="button" onClick={clearPlanAlarm} className="ml-auto px-2 py-0.5 rounded-lg bg-white border border-blue-300 active:scale-95">취소</button>
                 </div>
               )}
@@ -2961,7 +2968,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v19</title>',
+        '  <title>검침 v22</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -4722,12 +4729,15 @@
         }
       }, [syncCode, tempYmd, workspace.tempByDate]);
 
-      // 변압기 탭을 열 때(또는 오늘 날짜로 바꿀 때) 현재 시각에 맞는 시간대를 자동 선택한다. 과거 날짜는 건드리지 않는다.
+      // 변압기 탭을 열 때(또는 오늘 날짜로 바꿀 때) 아직 저장 안 한 첫 시간대를 선택한다.
+      // 예: 15시를 저장했으면 17시에 열어도 15시가 아니라 다음 18시가 뜬다. 과거 날짜는 건드리지 않는다.
       useEffect(() => {
         if (activeTab !== 'temp') return;
         if (tempYmd !== getKSTParts().ymd) return;
         tempSlotManualAtRef.current = 0;
-        setTempSlot(slotIndexForNow());
+        const loadedTemp = normTemp(workspace.tempByDate?.[tempYmd]);
+        const firstOpen = TEMP_SLOTS.findIndex((_, i) => !TEMP_TRAFOS.every((tr) => isValidNum(loadedTemp[tr.key][i])));
+        setTempSlot(firstOpen === -1 ? TEMP_SLOTS.length - 1 : firstOpen);
       }, [activeTab, tempYmd]);
 
       // 탭이 열려 있는 동안 다음 시간대가 되면 선택이 자동으로 넘어간다.
@@ -4737,7 +4747,9 @@
         const check = () => {
           if (tempYmd !== getKSTParts().ymd) return;   // 과거 날짜는 자동 전환 없음
           if (Date.now() - tempSlotManualAtRef.current < 10 * 60 * 1000) return;
-          const target = slotIndexForNow();
+          const loadedTemp = normTemp(workspace.tempByDate?.[tempYmd]);
+          const firstOpen = TEMP_SLOTS.findIndex((_, i) => !TEMP_TRAFOS.every((tr) => isValidNum(loadedTemp[tr.key][i])));
+          const target = Math.max(slotIndexForNow(), firstOpen === -1 ? TEMP_SLOTS.length - 1 : firstOpen);
           if (target > tempSlot) setTempSlot(target);
         };
         const timer = setInterval(check, 30000);
@@ -4944,9 +4956,10 @@
         );
         if (ok) {
           showToastMsg(`${mNum}월 ${tempDayNum}일 ${TEMP_SLOTS[savedSlot]}시 변압기 온도가 저장되었습니다.${autoFilled > 0 ? ` (입력 안 한 ${autoFilled}개는 직전 값으로 저장)` : ''}`);
-          tempSlotManualAtRef.current = 0;
-          if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);   // 저장 후 다음 시간대로 이동 (21시는 그 화면에 그대로 유지)
         }
+        // 저장을 눌렀으면 무조건 다음 시간대로 이동 (21시는 그 화면에 그대로 유지)
+        tempSlotManualAtRef.current = 0;
+        if (savedSlot < TEMP_SLOTS.length - 1) setTempSlot(savedSlot + 1);
       };
 
       // ----- 변압기 온도 자동 저장 -----
