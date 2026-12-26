@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v25</title>
+  <title>검침 v26</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v25</div>
+      <div style="font-size:18px;font-weight:800">검침 v26</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v25'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v26'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -2060,7 +2060,11 @@
                 </div>
                 <div className="absolute -top-1 w-[3px] h-[30px] bg-slate-900 rounded" style={{ left: `calc(${((getKSTParts().hour * 60 + getKSTParts().minute) / 1440) * 100}% - 1px)` }} />
               </div>
-              <div className="flex justify-between text-[10px] font-bold text-slate-400 mt-1 font-mono"><span>0</span><span>6</span><span>12</span><span>18</span><span>24시</span></div>
+              <div className="relative h-4 text-[10px] font-bold text-slate-400 mt-1 font-mono">
+                {[...loadBandInfo().segments.map(([a]) => a), 24].map((h) => (
+                  <span key={h} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${(h / 24) * 100}%` }}>{h === 24 ? '24시' : h}</span>
+                ))}
+              </div>
               <div className="flex gap-3 mt-1.5 text-[11px] font-extrabold text-slate-600 whitespace-nowrap overflow-x-auto no-scrollbar">
                 <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#f59e0b]" /> 중간부하</span>
                 <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#dc2626]" /> 최대부하</span>
@@ -2999,7 +3003,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v25</title>',
+        '  <title>검침 v26</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
