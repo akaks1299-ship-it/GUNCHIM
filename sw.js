@@ -5,7 +5,7 @@
  * - 아이콘·매니페스트 같은 정적 자원은 캐시 우선(백그라운드 갱신).
  * 캐시 이름을 바꾸면 예전 캐시는 activate에서 자동 삭제된다.
  */
-const CACHE_NAME = 'gunchim-pwa-v13';
+const CACHE_NAME = 'gunchim-pwa-v14';
 
 const CORE_ASSETS = [
   './',
@@ -135,7 +135,8 @@ self.addEventListener('push', (event) => {
     tag: data.tag || 'plan-alarm',
     requireInteraction: true,
     renotify: true,
-    vibrate: [250, 100, 250],
+    vibrate: [600, 150, 600, 150, 900],
+    timestamp: Date.now(),
     data: { url: data.url || './' },
   };
   event.waitUntil(self.registration.showNotification(title, options));

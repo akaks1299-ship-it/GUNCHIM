@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v20'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v21'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -1534,7 +1534,34 @@
         });
       } catch (e) {}
     }
-    function planBeep() { singleDing(); }
+    // 강한 알람음: 두 음을 번갈아 크게 반복 (5분 전 4번, 10초 전 6번 빠르게)
+    function strongAlarmSound(stage) {
+      const ctx = planAudioCtx();
+      if (!ctx) return;
+      try {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18; comp.ratio.value = 8;
+        comp.connect(ctx.destination);
+        const count = stage === '10s' ? 6 : 4;
+        const gap = stage === '10s' ? 0.28 : 0.42;
+        for (let i = 0; i < count; i++) {
+          const t = ctx.currentTime + 0.02 + i * gap;
+          [988, 1319].forEach((f, j) => {
+            const o = ctx.createOscillator();
+            const g = ctx.createGain();
+            o.type = 'square';
+            o.frequency.value = f;
+            o.connect(g); g.connect(comp);
+            const start = t + j * (gap / 2);
+            g.gain.setValueAtTime(0.0001, start);
+            g.gain.exponentialRampToValueAtTime(0.55, start + 0.015);
+            g.gain.exponentialRampToValueAtTime(0.0001, start + gap / 2 - 0.02);
+            o.start(start); o.stop(start + gap / 2);
+          });
+        }
+      } catch (e) {}
+    }
+    function planBeep(stage) { strongAlarmSound(stage); }
     function planAlarmBanner(msg) {
       try {
         const old = document.getElementById('plan-alarm-banner');
@@ -1562,12 +1589,12 @@
         : `검침 시작 ${fmtHMS(planAlarm.s0)} · ${rem >= 60 ? fmtDur(rem) : rem + '초'} 뒤`;
       const notiTitle = is10s ? '⏰ 10초 후 검침 시작!' : '⏰ 검침 시작 임박';
       const notiTag = is10s ? 'plan-alarm-10s' : 'plan-alarm-5m';   // tag를 나눠 5분 전 알림이 떠 있어도 10초 전 알림이 새로 뜸
-      planBeep();
-      try { if (navigator.vibrate) navigator.vibrate(is10s ? [250, 100, 250] : 300); } catch (e) {}
+      planBeep(stage);
+      try { if (navigator.vibrate) navigator.vibrate(is10s ? [600, 150, 600, 150, 900] : [500, 200, 500, 200, 800]); } catch (e) {}
       planAlarmBanner(msg);
       try {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          const opt = { body: msg, tag: notiTag, requireInteraction: true, vibrate: is10s ? [250, 100, 250] : [400, 200, 400] };
+          const opt = { body: msg, tag: notiTag, requireInteraction: true, vibrate: is10s ? [600, 150, 600, 150, 900] : [500, 200, 500, 200, 800], renotify: true, timestamp: Date.now() };
           const viaSw = navigator.serviceWorker && navigator.serviceWorker.getRegistration
             ? navigator.serviceWorker.getRegistration().then((reg) => { if (reg) return reg.showNotification(notiTitle, opt); throw new Error('no sw'); })
             : Promise.reject(new Error('no sw'));
@@ -1770,19 +1797,53 @@
         meterEmit();
       }
     }
-    // 앱을 다시 열었을 때: 구독이 바뀌었을 수 있으니 최신 구독으로 알람을 다시 등록
-    if (pushState.enabled && pushSupported()) {
-      navigator.serviceWorker.ready
-        .then((reg) => reg.pushManager.getSubscription())
-        .then((sub) => {
-          if (sub) {
-            pushState.subscription = sub.toJSON();
-            pushSave();
-            if (planAlarmPending()) pushRegisterAlarm();
-          }
-        })
-        .catch(() => {});
+    // 알람 테스트: 소리·진동·알림을 바로 울리고, 폰 알림이 켜져 있으면 10초 뒤 푸시도 보냄
+    // (테스트 누르고 앱을 닫으면 닫힌 상태에서도 오는지 확인할 수 있다)
+    async function pushTestAlarm() {
+      planBeep('10s');
+      try { if (navigator.vibrate) navigator.vibrate([600, 150, 600, 150, 900]); } catch (e) {}
+      planAlarmBanner('알람 테스트 · 소리·진동 확인');
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification('⏰ 검침 알람 테스트', {
+            body: '소리와 진동이 오면 정상이에요.',
+            tag: 'plan-alarm-test', renotify: true, requireInteraction: true,
+            vibrate: [600, 150, 600, 150, 900], timestamp: Date.now(),
+          });
+        }
+      } catch (e) {}
+      if (pushState.enabled && pushState.subscription) {
+        try {
+          await fetch(PUSH_WORKER_URL + '/gunchim/alarm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              subscription: pushState.subscription,
+              syncCode: pushCurrentSyncCode(),
+              fireTimes: [{ at: Date.now() + 10000, title: '⏰ 검침 알람 테스트 (10초 뒤 푸시)', body: '앱을 닫아도 이 알림이 오면 정상이에요.', tag: 'plan-alarm-test-push' }],
+            }),
+          });
+        } catch (e) {}
+      }
     }
+    // 앱을 다시 열었을 때: 구독이 바뀌었거나 사라졌으면 다시 구독하고 알람을 다시 등록
+    async function pushRefreshSubscription() {
+      if (!pushState.enabled || !pushSupported()) return;
+      try {
+        if (Notification.permission !== 'granted') return;
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushVapidKeyBytes() });
+        pushState.subscription = sub.toJSON();
+        pushSave();
+        if (planAlarmPending()) pushRegisterAlarm();
+      } catch (e) {}
+    }
+    pushRefreshSubscription();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') pushRefreshSubscription();
+    });
     setInterval(() => {
       const now = Date.now();
       if (!planAlarm.fired && planAlarm.s0 && now >= planAlarm.fireAt) {
@@ -2077,6 +2138,13 @@
                   className={`px-2.5 py-1 rounded-lg border font-extrabold active:scale-95 disabled:opacity-50 ${pushState.enabled ? 'bg-blue-600 border-blue-700 text-white' : 'bg-white border-slate-300 text-slate-500'}`}
                 >
                   {pushState.busy ? '처리 중…' : pushState.enabled ? '켜짐 · 앱 닫아도 알림 옴' : '폰 알림 받기'}
+                </button>
+                <button
+                  type="button"
+                  onClick={pushTestAlarm}
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-600 font-extrabold active:scale-95"
+                >
+                  알람 테스트
                 </button>
                 {pushIosNeedsInstall() && !pushState.enabled && (
                   <span className="text-[11px] font-bold text-amber-700">아이폰은 공유 → 홈 화면에 추가한 뒤 그 앱에서 켜 주세요.</span>
