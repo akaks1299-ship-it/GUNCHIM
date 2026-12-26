@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v22</title>
+  <title>검침 v23</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v22</div>
+      <div style="font-size:18px;font-weight:800">검침 v23</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v22'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v23'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -1461,7 +1461,7 @@
       const goods = cands.filter((c) => c.good);
       return (goods.length ? goods : cands).slice(0, n).sort((a, b) => a.s0 - b.s0);
     }
-    // 🔍 맞는 시간 검색: 기준 시각(기본 = 지금) 앞뒤 30분 안에서, 계량기 사이 대기 시간이 min~max초(최소 3초)에
+    // 🔍 맞는 시간 검색: 기준 시각(기본 = 지금) 앞뒤 30분 안에서, 계량기 사이 대기 시간이 min~max초에
     // 딱 맞는(good) 시작 시각만 기준 시각에 가까운 순서로 최대 limit개.
     const SEARCH_WINDOW_MS = 30 * 60000;
     function findMatchingChains(steps, baseMs, minS, maxS, limit) {
@@ -1909,13 +1909,13 @@
 
     const PLAN_KEY = 'gumchim_meter_plan_v1';
     function loadPlanPref() {
-      const d = { target: '17:00', targetLast: '07:00', min: 3, max: 60, flip: false, open: false, first: 'ind', base: 'now', ver: 3 };
+      const d = { target: '17:00', targetLast: '07:00', min: 0, max: 10, flip: false, open: false, first: 'ind', base: 'now', ver: 4 };
       try {
         const o = JSON.parse(localStorage.getItem(PLAN_KEY) || '{}');
-        if (o.ver !== 3) { delete o.min; delete o.max; delete o.first; delete o.base; }   // 예전 설정은 새 추천값(산업 먼저·3~5초)으로
+        if (o.ver !== 4) { delete o.min; delete o.max; }   // 검색 범위를 0~10초로 바꿈 (예전 저장값 무시)
         if (/^\d{2}:\d{2}$/.test(o.target || '')) d.target = o.target;
         if (/^\d{2}:\d{2}$/.test(o.targetLast || '')) d.targetLast = o.targetLast;
-        if (Number.isFinite(o.min) && o.min >= 3 && o.min <= 60) d.min = o.min;
+        if (Number.isFinite(o.min) && o.min >= 0 && o.min <= 60) d.min = o.min;
         if (Number.isFinite(o.max) && o.max >= d.min && o.max <= 60) d.max = o.max;
         if (typeof o.flip === 'boolean') d.flip = o.flip;
         if (typeof o.open === 'boolean') d.open = o.open;
@@ -1959,14 +1959,14 @@
         setMinIn(raw);
         if (raw === '') return;
         const v = Number(raw);
-        if (!Number.isFinite(v) || v < 3 || v > 60) return;   // 3초 미만은 저장 안 함 (최소 3초)
+        if (!Number.isFinite(v) || v < 0 || v > 60) return;
         savePref(v > pref.max ? { min: v, max: v } : { min: v });
       };
       const commitMax = (raw) => {
         setMaxIn(raw);
         if (raw === '') return;
         const v = Number(raw);
-        if (!Number.isFinite(v) || v < 3 || v > 60) return;   // 3초 미만은 저장 안 함 (최소 3초)
+        if (!Number.isFinite(v) || v < 0 || v > 60) return;
         savePref(v < pref.min ? { min: v, max: v } : { max: v });
       };
       const now = Date.now();
@@ -2085,7 +2085,7 @@
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
-                    type="number" inputMode="decimal" step="any" min="3" max="60" value={minIn}
+                    type="number" inputMode="decimal" step="any" min="0" max="60" value={minIn}
                     onChange={(e) => commitMin(e.target.value)}
                     onBlur={() => setMinIn(String(pref.min))}
                     onKeyDown={noEnter}
@@ -2093,13 +2093,13 @@
                   />
                   <span>~</span>
                   <input
-                    type="number" inputMode="decimal" step="any" min="3" max="60" value={maxIn}
+                    type="number" inputMode="decimal" step="any" min="0" max="60" value={maxIn}
                     onChange={(e) => commitMax(e.target.value)}
                     onBlur={() => setMaxIn(String(pref.max))}
                     onKeyDown={noEnter}
                     className="w-12 px-1.5 py-1 rounded-lg border border-slate-300 text-sm font-mono font-bold text-center"
                   />
-                  <span>초 (최소 3초)</span>
+                  <span>초</span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span>먼저</span>
@@ -2968,7 +2968,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v22</title>',
+        '  <title>검침 v23</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
