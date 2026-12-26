@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v19'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v20'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
 
     // =========================================================================
     // 1. KST(한국 표준시) 날짜 유틸리티 및 부동소수점 무오차 정밀 계산 함수
@@ -2245,7 +2245,8 @@
       const agoMin = sync ? Math.floor((Date.now() - sync.t) / 60000) : 0;
 
       return (
-        <div className="mb-3 rounded-xl bg-slate-50 border border-slate-200 p-2">
+        // data-swipe-menu + touchAction pan-y: 이 줄에서 옆으로 밀면 표 가로 스크롤이 아니라 메뉴 전환이 된다
+        <div data-swipe-menu="1" style={{ touchAction: 'pan-y' }} className="mb-3 rounded-xl bg-slate-50 border border-slate-200 p-2">
           <div className="flex items-center gap-2 flex-wrap">
             <div className="text-xs font-extrabold text-slate-600 shrink-0">
               지금 <span className={`font-mono text-xl ${cur && cur.inGap ? 'text-amber-700' : 'text-blue-700'}`}>{cur ? (cur.inGap ? '공백' : cur.num) : '-'}</span>{cur && !cur.inGap ? '번' : ''}
@@ -5333,16 +5334,19 @@
 
       // ---- 👉 스와이프로 메뉴 이동: 왼쪽으로 밀면 다음 메뉴, 오른쪽으로 밀면 이전 메뉴 (순환) ----
       //  입력칸·가로 스크롤 영역(표 등)에서 시작한 드래그는 무시한다.
+      //  단, "지금 몇 번" 줄(data-swipe-menu)에서 시작하면 표 안이어도 메뉴 전환으로 친다.
       const TAB_ORDER = ['input', 'temp', 'sheet', 'monthend'];
       const swipeStart = (e) => {
         const t = e.touches && e.touches[0];
         if (!t || (e.touches && e.touches.length > 1)) { swipeRef.current = null; return; }
         let el = e.target;
         let blocked = false;
+        let forceSwipe = false;
         while (el && el !== e.currentTarget && el.nodeType === 1) {
           const tag = el.tagName;
           if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'CANVAS' || el.hasAttribute('data-noswipe')) { blocked = true; break; }
-          if (el.scrollWidth > el.clientWidth + 4) {
+          if (el.hasAttribute('data-swipe-menu')) forceSwipe = true;
+          if (!forceSwipe && el.scrollWidth > el.clientWidth + 4) {
             const ox = getComputedStyle(el).overflowX;
             if (ox === 'auto' || ox === 'scroll') { blocked = true; break; }
           }
