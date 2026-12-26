@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v27</title>
+  <title>검침 v28</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v27</div>
+      <div style="font-size:18px;font-weight:800">검침 v28</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v27'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v28'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -1950,6 +1950,51 @@
       } catch (e) {}
       return d;
     }
+    // 검침 구간 막대: 전날 검침 시각부터 오늘 검침 시각까지 24시간 부하 구간
+    function loadBandWindowSegments(endYmd, startHour) {
+      const [y, m, d] = endYmd.split('-').map(Number);
+      const segs = [];
+      for (let offset = 0; offset < 24; offset += 0.5) {
+        const absHour = startHour + offset;
+        const dayShift = absHour >= 24 ? 0 : -1;
+        const hour = absHour % 24;
+        const date = new Date(Date.UTC(y, m - 1, d + dayShift, hour - 9));
+        const info = loadBandInfo(date);
+        const seg = info.segments.find(([a, b]) => hour >= a && hour < b);
+        const t = seg ? seg[2] : 2;
+        const last = segs[segs.length - 1];
+        if (last && last.t === t) last.len += 0.5;
+        else segs.push({ start: offset, len: 0.5, t, hour });
+      }
+      return segs;
+    }
+    function LoadBandWindowBar({ endYmd, startTime }) {
+      const [hh, mm] = (startTime || '17:00').split(':').map(Number);
+      const startHour = (Number.isFinite(hh) ? hh : 17) + (Number.isFinite(mm) ? mm : 0) / 60;
+      const segs = loadBandWindowSegments(endYmd, startHour);
+      const label = (h) => {
+        const v = ((h % 24) + 24) % 24;
+        return Number.isInteger(v) ? `${v}` : `${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}`;
+      };
+      return (
+        <div className="w-full">
+          <div className="text-[11px] font-extrabold text-slate-500">검침 구간 · 전날 {startTime} → 오늘 {startTime}</div>
+          <div className="flex h-[22px] rounded-lg overflow-hidden mt-1.5">
+            {segs.map((sg, i) => (
+              <div key={i} title={`${LOAD_BAND_NAMES[sg.t]}`} style={{ flex: sg.len, background: ['#f59e0b', '#dc2626', '#475569'][sg.t] }} />
+            ))}
+          </div>
+          <div className="relative h-4 text-[10px] font-bold text-slate-400 mt-1 font-mono">
+            {segs.map((sg, i) => {
+              const pct = (sg.start / 24) * 100;
+              const cls = i === 0 ? '' : pct > 92 ? '-translate-x-full' : '-translate-x-1/2';
+              return <span key={i} className={`absolute whitespace-nowrap ${cls}`} style={{ left: `${pct}%` }}>{label(startHour + sg.start)}</span>;
+            })}
+            <span className="absolute right-0 whitespace-nowrap">{label(startHour)}시</span>
+          </div>
+        </div>
+      );
+    }
     function MeterTimingPlanner({ ind, gen, isLastDay }) {
       const [, setTick] = useState(0);
       const [pref, setPref] = useState(loadPlanPref);
@@ -2082,6 +2127,7 @@
                 <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#dc2626]" /> 최대부하</span>
                 <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#475569]" /> 경부하</span>
               </div>
+              <div className="mt-3"><LoadBandWindowBar endYmd={ymd} startTime={targetStr} /></div>
             </div>
             <button
               type="button"
@@ -3015,7 +3061,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v27</title>',
+        '  <title>검침 v28</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -6106,6 +6152,7 @@
                           </div>
                         );
                       })()}
+                      <div className="mb-3 bg-white border border-slate-200 rounded-xl px-3 py-2.5"><LoadBandWindowBar endYmd={savedDayMetrics.ymd} startTime={loadPlanPref().target} /></div>
                       <table style={{ userSelect: 'text', WebkitUserSelect: 'text', WebkitTouchCallout: 'default' }} className="w-full border-collapse bg-white shadow-sm rounded-xl text-sm sm:text-lg select-text">
                         <thead>
                           <tr className="bg-slate-100 text-slate-900 font-extrabold">
