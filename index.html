@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v23</title>
+  <title>검침 v24</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v23</div>
+      <div style="font-size:18px;font-weight:800">검침 v24</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v23'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v24'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -100,6 +100,17 @@
       const ymd = `${ym}-${String(day).padStart(2, '0')}`;
       const hms = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
       return { year, month, day, hour, minute, second, ym, ymd, hms };
+    }
+
+    // 계절별 부하 시간대 (한전 계시별, 2026 개편 기준): 중간부하·최대부하·경부하
+    const LOAD_BAND_NAMES = ['중간부하', '최대부하', '경부하'];
+    function loadBandInfo(date = new Date()) {
+      const month = getKSTParts(date).month;
+      if (month >= 11 || month <= 2) {
+        return { season: '겨울철', bands: ['08~09·12~16·19~22시', '09~12·16~19시', '22~08시'] };
+      }
+      const season = month >= 6 && month <= 8 ? '여름철' : '봄·가을철';
+      return { season, bands: ['08~15·21~22시', '15~21시', '22~08시'] };
     }
 
     // 업무일(검침일) 기준: 오전 9시(KST)에 날짜가 바뀐다
@@ -2036,6 +2047,9 @@
                 {targetStr} 까지 <span className="font-mono text-slate-800">{fmtDur(remain)}</span>
               </div>
             )}
+            <div className="w-full text-[11px] font-bold text-slate-500 whitespace-nowrap overflow-x-auto no-scrollbar">
+              {loadBandInfo().season} · 중간부하 {loadBandInfo().bands[0]} · 최대부하 {loadBandInfo().bands[1]} · 경부하 {loadBandInfo().bands[2]}
+            </div>
             <button
               type="button"
               onClick={() => savePref({ open: !pref.open })}
@@ -2642,13 +2656,13 @@
         [
           { v: '일자', s: 2 },
           { v: '구분', s: 2 },
-          { v: '13 주간(산업) ×1', s: 2 },
-          { v: '14 저녁(산업) ×1', s: 2 },
-          { v: '15 야간(산업) ×1', s: 2 },
+          { v: '13 중간부하(산업) ×1', s: 2 },
+          { v: '14 최대부하(산업) ×1', s: 2 },
+          { v: '15 경부하(산업) ×1', s: 2 },
           { v: '산업 합계', s: 2 },
-          { v: '4 주간(일반) ×720', s: 2 },
-          { v: '5 저녁(일반) ×720', s: 2 },
-          { v: '6 심야(일반) ×720', s: 2 },
+          { v: '4 중간부하(일반) ×720', s: 2 },
+          { v: '5 최대부하(일반) ×720', s: 2 },
+          { v: '6 경부하(일반) ×720', s: 2 },
           { v: '일반 합계', s: 2 },
         ],
       ];
@@ -2729,9 +2743,9 @@
         sheet2Rows.push([
           { v: `${monthNum}월 ${d}일`, s: 2 },
           { v: '산업 합계', s: 2 },
-          { v: '주간', s: 2 },
-          { v: '저녁', s: 2 },
-          { v: '심야', s: 2 },
+          { v: '중간부하', s: 2 },
+          { v: '최대부하', s: 2 },
+          { v: '경부하', s: 2 },
           { v: '합계', s: 2 },
         ]);
         sheet2Rows.push([
@@ -2827,7 +2841,7 @@
           { v: '당월말 지침', s: 2 },
           { v: '월간 사용량', s: 2 },
         ],
-        ...['4 주간', '5 저녁', '6 심야'].map((label, idx) => {
+        ...['4 중간부하', '5 최대부하', '6 경부하'].map((label, idx) => {
           const b = evB[idx];
           const c = evC[idx];
           const diff = calcSimpleDiff(c, b);
@@ -2968,7 +2982,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v23</title>',
+        '  <title>검침 v24</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5165,7 +5179,7 @@
         if (!metrics) return;
         const mNum = Number(metrics.ym.slice(5));
         const mainRows = [
-          [`${mNum}월 ${metrics.dayNum}일`, '산업 합계', '주간', '저녁', '심야', '합계'],
+          [`${mNum}월 ${metrics.dayNum}일`, '산업 합계', '중간부하', '최대부하', '경부하', '합계'],
           [
             '금일',
             fmtIntComma(metrics.indCurrSum),
@@ -6068,9 +6082,9 @@
                             <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap bg-slate-200/70">
                               산업 합계
                             </th>
-                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">주간</th>
-                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">저녁</th>
-                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">심야</th>
+                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">중간부하</th>
+                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">최대부하</th>
+                            <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap">경부하</th>
                             <th className="border border-slate-300 px-3 py-3 text-center whitespace-nowrap bg-slate-200/70">
                               합계
                             </th>
@@ -6187,9 +6201,9 @@
 
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 px-1">
                         <div>
-                          <strong>산업 개별 지침:</strong> [{indNo[0]} 주간]{' '}
-                          {isValidNum(savedDayMetrics.currInd[0]) ? savedDayMetrics.currInd[0] : '-'} / [{indNo[1]} 저녁]{' '}
-                          {isValidNum(savedDayMetrics.currInd[1]) ? savedDayMetrics.currInd[1] : '-'} / [{indNo[2]} 야간]{' '}
+                          <strong>산업 개별 지침:</strong> [{indNo[0]} 중간부하]{' '}
+                          {isValidNum(savedDayMetrics.currInd[0]) ? savedDayMetrics.currInd[0] : '-'} / [{indNo[1]} 최대부하]{' '}
+                          {isValidNum(savedDayMetrics.currInd[1]) ? savedDayMetrics.currInd[1] : '-'} / [{indNo[2]} 경부하]{' '}
                           {isValidNum(savedDayMetrics.currInd[2]) ? savedDayMetrics.currInd[2] : '-'}
                         </div>
                         <div>
@@ -6228,9 +6242,9 @@
 
                         <div className="space-y-3">
                           {[
-                            { idx: 0, badge: indNo[0], label: indNo[0] + ' 주간(산업)' },
-                            { idx: 1, badge: indNo[1], label: indNo[1] + ' 저녁(산업)' },
-                            { idx: 2, badge: indNo[2], label: indNo[2] + ' 야간(산업)' },
+                            { idx: 0, badge: indNo[0], label: '중간부하' },
+                            { idx: 1, badge: indNo[1], label: '최대부하' },
+                            { idx: 2, badge: indNo[2], label: '경부하' },
                           ].map(({ idx, badge, label }) => {
                             const prevVal = livePreviewMetrics?.prevInd?.[idx];
                             const diffVal = livePreviewMetrics?.indDailyEach?.[idx];
@@ -6242,7 +6256,7 @@
                                     <span className="px-1.5 py-0.5 rounded bg-indigo-700 text-white text-xs font-mono">
                                       {badge}
                                     </span>
-                                    <span>[{label}]</span>
+                                    <span className="whitespace-nowrap text-[13px] sm:text-sm">{label}</span>
                                     <MeterChip id="ind" target={badge} />
                                   </label>
                                   <span className="text-xs text-slate-500 font-mono">
@@ -6325,9 +6339,9 @@
 
                         <div className="space-y-3">
                           {[
-                            { idx: 0, badge: genNo[0], label: genNo[0] + ' 주간' },
-                            { idx: 1, badge: genNo[1], label: genNo[1] + ' 저녁' },
-                            { idx: 2, badge: genNo[2], label: genNo[2] + ' 야간' },
+                            { idx: 0, badge: genNo[0], label: '중간부하' },
+                            { idx: 1, badge: genNo[1], label: '최대부하' },
+                            { idx: 2, badge: genNo[2], label: '경부하' },
                           ].map(({ idx, badge, label }) => {
                             const prevVal = livePreviewMetrics?.prevGen?.[idx];
                             const usageVal = livePreviewMetrics?.genDaily?.[idx];
@@ -6339,7 +6353,7 @@
                                     <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-xs font-mono">
                                       {badge}
                                     </span>
-                                    <span>[{label}]</span>
+                                    <span className="whitespace-nowrap text-[13px] sm:text-sm">{label}</span>
                                     <MeterChip id="gen" target={badge} />
                                   </label>
                                   <span className="text-xs text-slate-500 font-mono">
@@ -6831,13 +6845,13 @@
                           <tr>
                             <th className="border border-slate-700 px-2.5 py-2.5 text-center">일자</th>
                             <th className="border border-slate-700 px-2.5 py-2.5 text-center">구분</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">13 주간(산업)</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">14 저녁(산업)</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">15 야간(산업)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">13 중간부하(산업)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">14 최대부하(산업)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-950">15 경부하(산업)</th>
                             <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-indigo-900">산업 합계</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">4 주간 (×720)</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">5 저녁 (×720)</th>
-                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">6 심야 (×720)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">4 중간부하 (×720)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">5 최대부하 (×720)</th>
+                            <th className="border border-slate-700 px-2.5 py-2.5 text-right">6 경부하 (×720)</th>
                             <th className="border border-slate-700 px-2.5 py-2.5 text-right bg-blue-950">일반 합계</th>
                           </tr>
                         </thead>
@@ -8407,8 +8421,8 @@
         const tot = last.genCumTotal;
         if (tot > 0) {
           const share = last.genCum.map((v) => (v / tot) * 100);
-          add(share[2] > 35 ? 'warn' : 'info', '🌙', `일반용 시간대 비중: 주간 ${share[0].toFixed(0)}% · 저녁 ${share[1].toFixed(0)}% · 심야 ${share[2].toFixed(0)}%`,
-            share[2] > 35 ? '심야 비중이 높습니다. 야간 상시 가동 설비나 대기전력을 점검해 보세요.' : '시간대 분포는 일반적인 범위입니다.');
+          add(share[2] > 35 ? 'warn' : 'info', '🌙', `일반용 시간대 비중: 중간부하 ${share[0].toFixed(0)}% · 최대부하 ${share[1].toFixed(0)}% · 경부하 ${share[2].toFixed(0)}%`,
+            share[2] > 35 ? '경부하 비중이 높습니다. 야간 상시 가동 설비나 대기전력을 점검해 보세요.' : '시간대 분포는 일반적인 범위입니다.');
         }
       }
 
@@ -8590,8 +8604,8 @@
               <Card t='🗓️ 일별 사용량 히트맵'><UsageHeatmap ym={ym} ind={ind} gen={gen} /></Card>
               <Card t='🍩 구간별 월 누적 비중'>
                 <div className='flex flex-wrap justify-around gap-4'>
-                  <Donut title='일반용' colors={['#f59e0b', '#2563eb', '#475569']} parts={['주간', '저녁', '심야'].map((l, i) => ({ label: l, val: last ? last.genCum[i] : null }))} />
-                  <Donut title='산업용' colors={['#f59e0b', '#4f46e5', '#475569']} parts={['주간', '저녁', '야간'].map((l, i) => ({ label: l, val: last ? last.indCumEach[i] : null }))} />
+                  <Donut title='일반용' colors={['#f59e0b', '#2563eb', '#475569']} parts={['중간부하', '최대부하', '경부하'].map((l, i) => ({ label: l, val: last ? last.genCum[i] : null }))} />
+                  <Donut title='산업용' colors={['#f59e0b', '#4f46e5', '#475569']} parts={['중간부하', '최대부하', '경부하'].map((l, i) => ({ label: l, val: last ? last.indCumEach[i] : null }))} />
                 </div>
               </Card>
             </div>
@@ -8604,9 +8618,9 @@
               <Card t='지하수 일사용량 (15일 ~ 익월 14일)'><TrendChart labels={wl} series={[{ name: '지하수', color: '#0369a1', data: wat }]} />{sw && <div className='text-xs text-slate-600'>일평균 <b className='font-mono'>{fmtDec2Comma(sw.avg)}</b> · 최대 {sw.max.lbl} · 최소 {sw.min.lbl}</div>}</Card>
               <Card t='구간별 월 누적 비중'>
                 <div className='space-y-2'>
-                  {['주간', '저녁', '심야'].map((l, i) => <Bar key={l} label={l} val={last ? last.genCum[i] : null} total={gTot} color='bg-blue-500' />)}
+                  {['중간부하', '최대부하', '경부하'].map((l, i) => <Bar key={l} label={l} val={last ? last.genCum[i] : null} total={gTot} color='bg-blue-500' />)}
                   <div className='border-t border-slate-100 my-1' />
-                  {['주간', '저녁', '야간'].map((l, i) => <Bar key={l} label={l} val={last ? last.indCumEach[i] : null} total={iTot} color='bg-indigo-500' />)}
+                  {['중간부하', '최대부하', '경부하'].map((l, i) => <Bar key={l} label={l} val={last ? last.indCumEach[i] : null} total={iTot} color='bg-indigo-500' />)}
                 </div>
               </Card>
             </div>
@@ -9205,7 +9219,7 @@
           날짜: dateStr,
           산업용_일사용: m.indDailySum,
           산업용_월누적: m.indCumSum,
-          일반용_일사용_주간저녁심야: m.genDaily,
+          일반용_일사용_중간최대경부하: m.genDaily,
           일반용_일사용_합계: m.genDailyTotal,
           일반용_월누적_합계: m.genCumTotal,
           지하수_일사용_톤: m.water?.daily ?? null,
@@ -9635,7 +9649,7 @@
           '',
           '■ 전기차 충전기 검침',
           ['항목', '전월말', '당월말', '사용량'].join('\t'),
-          ...['4 주간', '5 저녁', '6 심야'].map((lbl, i) =>
+          ...['4 중간부하', '5 최대부하', '6 경부하'].map((lbl, i) =>
             [
               lbl,
               fmtIntComma(isValidNum(evBase[i]) ? evBase[i] : null),
@@ -9680,7 +9694,7 @@
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 overflow-x-auto">
               <MeterSyncBar id="ev" defaultNum={4} />
               <SectionHeader
-                title="전기차 충전기 [4 주간 · 5 저녁 · 6 심야]"
+                title="전기차 충전기 [4 중간부하 · 5 최대부하 · 6 경부하]"
                 dirty={dirtyView.ev}
                 onSave={() => saveSections(['ev'])}
                 tone="bg-emerald-600 hover:bg-emerald-700"
@@ -9696,9 +9710,9 @@
                 </thead>
                 <tbody className="font-mono">
                   {[
-                    { badge: '4', label: '주간' },
-                    { badge: '5', label: '저녁' },
-                    { badge: '6', label: '심야' },
+                    { badge: '4', label: '중간부하' },
+                    { badge: '5', label: '최대부하' },
+                    { badge: '6', label: '경부하' },
                   ].map(({ badge, label }, idx) => (
                     <tr key={badge}>
                       <td className="border border-slate-200 px-3 py-2 font-sans font-extrabold bg-slate-50 whitespace-nowrap">
@@ -9873,9 +9887,9 @@
               className="p-5 space-y-4 text-xs sm:text-sm"
             >
               <div>
-                <div className="font-extrabold mb-2">산업용 전기 기초 [13 주간 / 14 저녁 / 15 야간]</div>
+                <div className="font-extrabold mb-2">산업용 전기 기초 [13 중간부하 / 14 최대부하 / 15 경부하]</div>
                 <div className="grid grid-cols-3 gap-2">
-                  {['13 주간', '14 저녁', '15 야간'].map((lbl, i) => (
+                  {['13 중간부하', '14 최대부하', '15 경부하'].map((lbl, i) => (
                     <div key={lbl}>
                       <label className="text-[11px] text-slate-500 block mb-1">{lbl}</label>
                       <input
@@ -9894,9 +9908,9 @@
                 </div>
               </div>
               <div>
-                <div className="font-extrabold mb-2">일반용 전기 기초 [4 주간 / 5 저녁 / 6 야간(심야)]</div>
+                <div className="font-extrabold mb-2">일반용 전기 기초 [4 중간부하 / 5 최대부하 / 6 경부하]</div>
                 <div className="grid grid-cols-3 gap-2">
-                  {['4 주간', '5 저녁', '6 심야'].map((lbl, i) => (
+                  {['4 중간부하', '5 최대부하', '6 경부하'].map((lbl, i) => (
                     <div key={lbl}>
                       <label className="text-[11px] text-slate-500 block mb-1">{lbl}</label>
                       <input
