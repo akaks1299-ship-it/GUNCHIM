@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v34</title>
+  <title>검침 v35</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v34</div>
+      <div style="font-size:18px;font-weight:800">검침 v35</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v34'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v35'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v34</title>',
+        '  <title>검침 v35</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -3771,6 +3771,7 @@
       const [activeTab, setActiveTab] = useState('input');
       const swipeRef = useRef(null);
       const [datePull, setDatePull] = useState(null);
+      const [tempEditing, setTempEditing] = useState(false);
       const [sheetSubView, setSheetSubView] = useState('electric4');
       const initialView = useMemo(() => getDefaultViewDate(workspace, initialKst), []);
       const [selectedYm, setSelectedYm] = useState(initialView.ym);
@@ -5591,15 +5592,6 @@
         if (!st || !t) return;
         const dx = t.clientX - st.x;
         const dy = t.clientY - st.y;
-        if (st.dateZone && Math.abs(dx) >= window.innerWidth / 3) {
-          if (Math.abs(dx) < Math.abs(dy) * 1.5) return;
-          const today = getWorkDateParts();
-          const isToday = selectedYm === today.ym && selectedDay === today.day;
-          if (isToday) { showToastMsg('오늘은 날짜 이동이 안 돼요', 'warn'); return; }
-          moveDay(dx < 0 ? -1 : 1);
-          window.scrollTo({ top: 0 });
-          return;
-        }
         if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
         const i = TAB_ORDER.indexOf(activeTab);
         if (i < 0) return;
@@ -6777,6 +6769,7 @@
                   </div>
 
                   {/* 시간 선택 + 입력 */}
+                  {(!tSavedObj || isTempDirty || tempEditing || !TEMP_SLOTS.every((h, i) => slotDone(i))) && (
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
                     <div className="grid grid-cols-5 gap-1.5 mb-3">
                       {TEMP_SLOTS.map((h, i) => (
@@ -6849,10 +6842,11 @@
                       ※ 입력하지 않은 변압기(모두 비어 있는 경우 포함)는 저장 시 직전 시간 값으로 함께 저장됩니다. 실외온도·날씨·강우량은 위쪽 날씨 안내에서 자동으로 불러와 함께 기록됩니다.
                     </p>
                   </div>
+                  )}
 
                   {/* 하루 요약 표 */}
                   <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
-                    <h3 className="text-sm font-extrabold text-slate-900 mb-2">{tempMonthNum}/{tempDayNum} 온도 기록표 (℃)</h3>
+                    <div className="flex items-center justify-between mb-2"><h3 className="text-sm font-extrabold text-slate-900">{tempMonthNum}/{tempDayNum} 온도 기록표 (℃)</h3><button type="button" onClick={() => setTempEditing(!tempEditing)} className="text-xs font-extrabold px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-300">{tempEditing ? '표만 보기' : '✏️ 수정'}</button></div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm text-center border-collapse">
                         <thead>
@@ -7266,6 +7260,32 @@
                 showToastMsg={showToastMsg}
               />
             )}
+            {(() => {
+              const today = getWorkDateParts();
+              const isTodaySel = selectedYm === today.ym && selectedDay === today.day;
+              const tempSaved = normTemp(workspace.tempByDate?.[tempYmd]);
+              const tempComplete = TEMP_SLOTS.every((h, i) => TEMP_TRAFOS.every((tr) => isValidNum(tempSaved[tr.key][i])));
+              const showBar = activeTab === 'sheet' || activeTab === 'monthend' || (activeTab === 'input' && isResultLocked) || (activeTab === 'temp' && tempComplete && !tempEditing);
+              if (!showBar) return null;
+              const isMonth = activeTab === 'sheet' || activeTab === 'monthend';
+              const center = activeTab === 'temp' ? tempYmd : isMonth ? `${selYear}년 ${selMonthNum}월` : `${selMonthNum}월 ${selectedDay}일`;
+              const go = (delta) => {
+                if (isMonth) { handleSelectMonth(shiftMonth(selectedYm, delta)); }
+                else if (activeTab === 'temp') { if (tempYmd === today.ymd) { showToastMsg('오늘은 날짜 이동이 안 돼요', 'warn'); return; } moveTempDay(delta); }
+                else { if (isTodaySel) { showToastMsg('오늘은 날짜 이동이 안 돼요', 'warn'); return; } moveDay(delta); }
+                window.scrollTo({ top: 0 });
+              };
+              return (
+                <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                  <div className="max-w-7xl mx-auto flex items-stretch gap-2">
+                    <button type="button" onClick={() => go(-1)} className="flex-1 py-3 rounded-xl bg-slate-100 border border-slate-300 font-extrabold text-slate-800 active:scale-[0.98]">◀ {isMonth ? '전월' : '전날'}</button>
+                    <div className="flex items-center justify-center px-2 font-extrabold text-slate-900 whitespace-nowrap">{center}</div>
+                    <button type="button" onClick={() => go(1)} className="flex-1 py-3 rounded-xl bg-slate-100 border border-slate-300 font-extrabold text-slate-800 active:scale-[0.98]">{isMonth ? '다음월' : '다음날'} ▶</button>
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="h-20" />
           </main>
 
           {/* Firebase Hosting 배포 & 실시간 DB 연동 마법사 */}
