@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v40</title>
+  <title>검침 v41</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v40</div>
+      <div style="font-size:18px;font-weight:800">검침 v41</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v40'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v41'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v40</title>',
+        '  <title>검침 v41</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5921,7 +5921,7 @@
 
           <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4" onTouchStart={swipeStart} onTouchMove={swipeMove} onTouchEnd={swipeEnd}>
             {datePull && (<div className={`fixed top-1/2 -translate-y-1/2 z-50 w-14 h-14 rounded-full flex items-center justify-center text-3xl font-extrabold text-white shadow-lg ${datePull.ready ? 'bg-sky-600' : 'bg-slate-400/80'} ${datePull.dir < 0 ? 'left-3' : 'right-3'}`}>{datePull.dir < 0 ? '◀' : '▶'}</div>)}
-            {activeTab !== 'temp' && (() => {
+            {activeTab !== 'temp' && activeTab !== 'input' && (() => {
               const isMonthTab = activeTab === 'sheet' || activeTab === 'monthend';
               const title = activeTab === 'input' ? `⚡ ${selYear}년 ${selMonthNum}월 ${selectedDay}일 검침 입력` : activeTab === 'sheet' ? `📊 ${selYear}년 ${selMonthNum}월 조회·분석` : `🗓️ ${selYear}년 ${selMonthNum}월 월말 마감`;
               const selColor = activeTab === 'input' ? 'bg-blue-600 border-blue-600' : activeTab === 'sheet' ? 'bg-violet-600 border-violet-600' : 'bg-emerald-600 border-emerald-600';
@@ -9916,16 +9916,22 @@
       return (
         <form noValidate onSubmit={handleSaveAll} className="space-y-4">
           {(() => {
+            const filled = {
+              ev: evCurr.every((v) => isValidNum(v)),
+              tenant: Object.values(tenantsCurr).every((v) => isValidNum(v)),
+              dong: ['동)1F','동)2F','동)3F','동)4F','동)5F'].every((k) => isValidNum(floorsCurr[k])),
+              seo: ['서)2F','서)3F','서)4F'].every((k) => isValidNum(floorsCurr[k])),
+            };
             const secs = [{ k: 'ev', label: '전기차' }, { k: 'tenant', label: '임차기관' }, { k: 'dong', label: '동' }, { k: 'seo', label: '서' }];
-            const done = secs.filter((x) => !dirtyView[x.k]).length;
+            const done = secs.filter((x) => filled[x.k] && !dirtyView[x.k]).length;
             return (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
                 <div className="flex items-center justify-between text-xs font-extrabold text-slate-700 mb-1.5"><span>월말 완료율</span><span>{done}/4 구역 · {done * 25}%</span></div>
                 <div className="flex gap-1">
                   {secs.map((x) => (
                     <div key={x.k} className="flex-1 text-center">
-                      <div className={`h-2.5 rounded-full ${dirtyView[x.k] ? 'bg-amber-500' : 'bg-emerald-600'}`} />
-                      <div className={`text-[10px] font-extrabold mt-1 ${dirtyView[x.k] ? 'text-amber-700' : 'text-slate-700'}`}>{x.label} {dirtyView[x.k] ? '⚠ 저장 안 됨' : '✅'}</div>
+                      <div className={`h-2.5 rounded-full ${dirtyView[x.k] ? 'bg-amber-500' : filled[x.k] ? 'bg-emerald-600' : 'bg-slate-300'}`} />
+                      <div className={`text-[10px] font-extrabold mt-1 ${dirtyView[x.k] ? 'text-amber-700' : 'text-slate-700'}`}>{x.label} {dirtyView[x.k] ? '⚠ 저장 안 됨' : filled[x.k] ? '✅' : '미입력'}</div>
                     </div>
                   ))}
                 </div>
