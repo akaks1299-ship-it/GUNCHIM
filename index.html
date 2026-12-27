@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v33</title>
+  <title>검침 v34</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v33</div>
+      <div style="font-size:18px;font-weight:800">검침 v34</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v33'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v34'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v33</title>',
+        '  <title>검침 v34</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5568,11 +5568,11 @@
           if (el.hasAttribute('data-swipe-menu')) forceSwipe = true;
           if (!forceSwipe && el.scrollWidth > el.clientWidth + 4) {
             const ox = getComputedStyle(el).overflowX;
-            if (ox === 'auto' || ox === 'scroll') { blocked = true; break; }
+            if (ox === 'auto' || ox === 'scroll') { /* 표 가로 스크롤 영역: 길게 당기면 날짜 이동으로 처리 */ }
           }
           el = el.parentElement;
         }
-        swipeRef.current = blocked ? null : { x: t.clientX, y: t.clientY, dateZone: activeTab === 'input' && (t.clientX < 28 || t.clientX > window.innerWidth - 28 || t.clientY > window.innerHeight * 0.6) };
+        swipeRef.current = blocked ? null : { x: t.clientX, y: t.clientY, dateZone: true };
       };
       const swipeMove = (e) => {
         const st = swipeRef.current;
@@ -5591,8 +5591,8 @@
         if (!st || !t) return;
         const dx = t.clientX - st.x;
         const dy = t.clientY - st.y;
-        if (st.dateZone) {
-          if (Math.abs(dx) < window.innerWidth / 3 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+        if (st.dateZone && Math.abs(dx) >= window.innerWidth / 3) {
+          if (Math.abs(dx) < Math.abs(dy) * 1.5) return;
           const today = getWorkDateParts();
           const isToday = selectedYm === today.ym && selectedDay === today.day;
           if (isToday) { showToastMsg('오늘은 날짜 이동이 안 돼요', 'warn'); return; }
@@ -6861,9 +6861,6 @@
                             {TEMP_TRAFOS.map((tr) => (
                               <th key={tr.key} className="border border-slate-700 px-2 py-1.5">{tr.label}</th>
                             ))}
-                            <th className="border border-slate-700 px-2 py-1.5 bg-sky-800">실외</th>
-                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">날씨</th>
-                            <th className="border border-slate-700 px-2 py-1.5 bg-amber-700">강우</th>
                             <th className="border border-slate-700 px-2 py-1.5">저장</th>
                           </tr>
                         </thead>
@@ -6874,9 +6871,6 @@
                               {TEMP_TRAFOS.map((tr) => (
                                 <td key={tr.key} className="border border-slate-200 px-2 py-1.5 font-mono">{isValidNum(formTemp[tr.key][i]) ? formTemp[tr.key][i] : '-'}</td>
                               ))}
-                              <td className="border border-slate-200 px-2 py-1.5 font-mono text-sky-800">{isValidNum(formTemp.out[i]) ? formTemp.out[i] : '-'}</td>
-                              <td className="border border-slate-200 px-2 py-1.5 text-amber-800 whitespace-nowrap">{formTemp.wx[i] ? `${wxIcon(formTemp.wx[i])} ${formTemp.wx[i]}` : '-'}</td>
-                              <td className="border border-slate-200 px-2 py-1.5 font-mono text-amber-800">{isValidNum(formTemp.rain[i]) ? `${formTemp.rain[i]}mm` : '-'}</td>
                               {(() => {
                                 const savedT = normTemp(workspace.tempByDate?.[tempYmd]);
                                 const keys = ['t200', 't250', 't600', 'out'];
@@ -6893,6 +6887,45 @@
                         </tbody>
                       </table>
                     </div>
+                    {(() => {
+                      const outs = TEMP_SLOTS.map((h, i) => isValidNum(formTemp.out[i]) ? Number(formTemp.out[i]) : null);
+                      const rains = TEMP_SLOTS.map((h, i) => isValidNum(formTemp.rain[i]) ? Number(formTemp.rain[i]) : null);
+                      const validOut = outs.filter((v) => v !== null);
+                      const validRain = rains.filter((v) => v !== null);
+                      if (!validOut.length && !validRain.length) return null;
+                      const rainMax = Math.max(10, ...validRain);
+                      const rainTicks = [rainMax, rainMax * 2 / 3, rainMax / 3, 0];
+                      const oMin = validOut.length ? Math.min(...validOut) : 0;
+                      const oMax = validOut.length ? Math.max(...validOut) : 1;
+                      const oPad = Math.max(1, (oMax - oMin) * 0.3);
+                      const x = (i) => 40 + i * 60;
+                      const yOut = (v) => 110 - ((v - (oMin - oPad)) / ((oMax + oPad) - (oMin - oPad))) * 90;
+                      const yRain = (v) => 110 - (v / rainMax) * 90;
+                      const line = (vals, yFn) => vals.map((v, i) => v === null ? null : `${x(i)},${yFn(v)}`).filter(Boolean).join(' ');
+                      const totalRain = validRain.reduce((a, b) => a + b, 0);
+                      const avgOut = validOut.length ? validOut.reduce((a, b) => a + b, 0) / validOut.length : null;
+                      return (
+                        <div className="mt-4">
+                          <div className="text-xs font-extrabold text-slate-700">실외온도 · 강우량</div>
+                          <svg viewBox="0 0 340 150" className="w-full h-auto mt-1">
+                            {[20, 50, 80, 110].map((yy) => <line key={yy} x1="20" y1={yy} x2="295" y2={yy} stroke="#cbd5e1" strokeWidth="1" />)}
+                            {rainTicks.map((v, i) => <text key={i} x="299" y={[24, 54, 84, 114][i]} fontSize="10" fill="#0284c7">{Math.round(v * 10) / 10}mm</text>)}
+                            {validRain.length > 1 && <polyline points={line(rains, yRain)} fill="none" stroke="#38bdf8" strokeWidth="3" />}
+                            {validOut.length > 1 && <polyline points={line(outs, yOut)} fill="none" stroke="#f59e0b" strokeWidth="3" />}
+                            {outs.map((v, i) => v === null ? null : <text key={`o${i}`} x={x(i)} y={yOut(v) - 8} fontSize="11" textAnchor="middle" fill="#334155">{v}℃</text>)}
+                            {rains.map((v, i) => v === null || v <= 0 ? null : <text key={`r${i}`} x={x(i)} y={yRain(v) + 16} fontSize="10" textAnchor="middle" fill="#0284c7">{v}mm</text>)}
+                            {TEMP_SLOTS.map((h, i) => <text key={h} x={x(i)} y="140" fontSize="11" textAnchor="middle" fill="#334155">{h}시{formTemp.wx[i] ? ` ${wxIcon(formTemp.wx[i])}` : ''}</text>)}
+                          </svg>
+                          <div className="flex gap-4 text-[11px] font-extrabold"><span className="text-amber-600">━ 실외온도</span><span className="text-sky-600">━ 강우량 (오른쪽 눈금)</span></div>
+                          <div className="grid grid-cols-2 gap-1.5 mt-2 text-[11px] font-extrabold text-slate-700 text-center">
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg px-1 py-1.5">총 강우량 {Math.round(totalRain * 10) / 10}mm</div>
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg px-1 py-1.5">평균 기온 {avgOut === null ? '-' : `${Math.round(avgOut * 10) / 10}℃`}</div>
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg px-1 py-1.5">최저 기온 {validOut.length ? `${oMin}℃` : '-'}</div>
+                            <div className="bg-slate-50 border border-slate-200 rounded-lg px-1 py-1.5">최고 기온 {validOut.length ? `${oMax}℃` : '-'}</div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
