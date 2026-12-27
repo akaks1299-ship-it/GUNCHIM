@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v37</title>
+  <title>검침 v38</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v37</div>
+      <div style="font-size:18px;font-weight:800">검침 v38</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v37'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v38'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v37</title>',
+        '  <title>검침 v38</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5921,6 +5921,46 @@
 
           <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4" onTouchStart={swipeStart} onTouchMove={swipeMove} onTouchEnd={swipeEnd}>
             {datePull && (<div className={`fixed top-1/2 -translate-y-1/2 z-50 w-14 h-14 rounded-full flex items-center justify-center text-3xl font-extrabold text-white shadow-lg ${datePull.ready ? 'bg-sky-600' : 'bg-slate-400/80'} ${datePull.dir < 0 ? 'left-3' : 'right-3'}`}>{datePull.dir < 0 ? '◀' : '▶'}</div>)}
+            {activeTab !== 'temp' && (() => {
+              const isMonthTab = activeTab === 'sheet' || activeTab === 'monthend';
+              const title = activeTab === 'input' ? `⚡ ${selYear}년 ${selMonthNum}월 ${selectedDay}일 검침 입력` : activeTab === 'sheet' ? `📊 ${selYear}년 ${selMonthNum}월 조회·분석` : `🗓️ ${selYear}년 ${selMonthNum}월 월말 마감`;
+              const selColor = activeTab === 'input' ? 'bg-blue-600 border-blue-600' : activeTab === 'sheet' ? 'bg-violet-600 border-violet-600' : 'bg-emerald-600 border-emerald-600';
+              const months = Array.from({ length: 12 }, (_, k) => shiftMonth(selectedYm, k - 8));
+              const hasMonth = (ym) => activeTab === 'monthend' ? Boolean(workspace.monthEndEntries?.[ym]) : Boolean(workspace.months?.[ym]?.days && Object.keys(workspace.months[ym].days).length);
+              const hasDay = (d) => Boolean(workspace.months?.[selectedYm]?.days?.[String(d)]);
+              return (
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4 mb-4">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900">{title}</h2>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <DayArrowButton dir={-1} onClick={() => isMonthTab ? handleSelectMonth(shiftMonth(selectedYm, -1)) : moveDay(-1)} />
+                      <DayArrowButton dir={1} onClick={() => isMonthTab ? handleSelectMonth(shiftMonth(selectedYm, 1)) : moveDay(1)} />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5">
+                    {isMonthTab ? months.map((ym) => {
+                      const mm = Number(ym.split('-')[1]);
+                      const isSel = ym === selectedYm;
+                      const has = hasMonth(ym);
+                      return (
+                        <button key={ym} type="button" onClick={() => handleSelectMonth(ym)} className={`shrink-0 w-14 h-11 rounded-xl flex flex-col items-center justify-center text-xs font-bold border transition ${isSel ? `${selColor} text-white shadow-md scale-105` : has ? 'bg-emerald-50/70 border-emerald-200 text-slate-800' : 'bg-slate-50 border-slate-200 text-slate-500 opacity-50'}`}>
+                          <span>{mm}월</span><span className="text-[9px]">{has ? '✅' : ''}</span>
+                        </button>
+                      );
+                    }) : Array.from({ length: daysInSelectedMonth }, (_, idx) => idx + 1).map((d) => {
+                      const isSel = d === selectedDay;
+                      const has = hasDay(d);
+                      return (
+                        <button key={d} type="button" onClick={() => setSelectedDay(d)} className={`shrink-0 w-10 h-11 rounded-xl flex flex-col items-center justify-center text-xs font-bold border transition ${isSel ? `${selColor} text-white shadow-md scale-105` : has ? 'bg-emerald-50/70 border-emerald-200 text-slate-800' : 'bg-slate-50 border-slate-200 text-slate-500 opacity-50'}`}>
+                          <span>{d}</span><span className="text-[9px]">{has ? '✅' : ''}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button type="button" onClick={() => { const kst = getWorkDateParts(); handleSelectMonth(kst.ym); if (!isMonthTab) setSelectedDay(kst.day); }} className="mt-1 text-[11px] font-extrabold px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-300 text-slate-700">이번 달</button>
+                </div>
+              );
+            })()}
             {/* ============================================================== */}
             {/* TAB 1: 현장 검침 입력 & 수기 일지 작성용 고정 결과 표 */}
             {/* ============================================================== */}
