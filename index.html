@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v38</title>
+  <title>검침 v39</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v38</div>
+      <div style="font-size:18px;font-weight:800">검침 v39</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v38'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v39'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v38</title>',
+        '  <title>검침 v39</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5926,7 +5926,7 @@
               const title = activeTab === 'input' ? `⚡ ${selYear}년 ${selMonthNum}월 ${selectedDay}일 검침 입력` : activeTab === 'sheet' ? `📊 ${selYear}년 ${selMonthNum}월 조회·분석` : `🗓️ ${selYear}년 ${selMonthNum}월 월말 마감`;
               const selColor = activeTab === 'input' ? 'bg-blue-600 border-blue-600' : activeTab === 'sheet' ? 'bg-violet-600 border-violet-600' : 'bg-emerald-600 border-emerald-600';
               const months = Array.from({ length: 12 }, (_, k) => shiftMonth(selectedYm, k - 8));
-              const hasMonth = (ym) => activeTab === 'monthend' ? Boolean(workspace.monthEndEntries?.[ym]) : Boolean(workspace.months?.[ym]?.days && Object.keys(workspace.months[ym].days).length);
+              const hasMonth = (ym) => activeTab === 'monthend' ? Boolean(workspace.months?.[ym]?.monthEnd) : Boolean(workspace.months?.[ym]?.days && Object.keys(workspace.months[ym].days).length);
               const hasDay = (d) => Boolean(workspace.months?.[selectedYm]?.days?.[String(d)]);
               return (
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4 mb-4">
@@ -9907,24 +9907,23 @@
 
       return (
         <form noValidate onSubmit={handleSaveAll} className="space-y-4">
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-amber-950">
-                🏢 {yearNum}년 {monthNum}월 월말 전용 검침 마감표
-              </h2>
-              <p className="text-xs text-amber-800 mt-0.5">
-                구역별로 [저장] 버튼이 있습니다. 당월말 지침은 익월 기초지침으로 자동 이월됩니다.
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={handleCopy} className="px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-950 text-xs font-bold">
-                📋 마감표 복사
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-extrabold shadow">
-                💾 전체 저장
-              </button>
-            </div>
-          </div>
+          {(() => {
+            const secs = [{ k: 'ev', label: '전기차' }, { k: 'tenant', label: '임차기관' }, { k: 'dong', label: '동' }, { k: 'seo', label: '서' }];
+            const done = secs.filter((x) => !dirtyView[x.k]).length;
+            return (
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
+                <div className="flex items-center justify-between text-xs font-extrabold text-slate-700 mb-1.5"><span>월말 완료율</span><span>{done}/4 구역 · {done * 25}%</span></div>
+                <div className="flex gap-1">
+                  {secs.map((x) => (
+                    <div key={x.k} className="flex-1 text-center">
+                      <div className={`h-2.5 rounded-full ${dirtyView[x.k] ? 'bg-amber-500' : 'bg-emerald-600'}`} />
+                      <div className={`text-[10px] font-extrabold mt-1 ${dirtyView[x.k] ? 'text-amber-700' : 'text-slate-700'}`}>{x.label} {dirtyView[x.k] ? '⚠ 저장 안 됨' : '✅'}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* 전기차 충전기 */}
