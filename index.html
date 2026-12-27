@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v31</title>
+  <title>검침 v32</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v31</div>
+      <div style="font-size:18px;font-weight:800">검침 v32</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v31'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v32'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -2000,7 +2000,7 @@
       };
       return (
         <div className="w-full">
-          <div className="text-[11px] font-extrabold text-slate-500">검침 구간 · {hasReal ? `전날 ${fmtMs(startMs)} 저장 → 오늘 ${fmtMs(endMs)} 저장` : `전날 ${startTime} → 오늘 ${startTime}`}</div>
+          <div className="text-[11px] font-extrabold text-slate-500">검침 구간 · {hasReal ? `전날 ${fmtMs(startMs)} 저장 → 오늘 ${fmtMs(endMs)} 저장` : `전날 ${startTime} → 오늘 ${startTime}`} ({(() => { const mins = Math.round(totalHours * 60); const h = Math.floor(mins / 60); const m = mins % 60; return m ? `${h}시간 ${m}분` : `${h}시간`; })()})</div>
           <div className="flex h-[22px] rounded-lg overflow-hidden mt-1.5">
             {segs.map((sg, i) => (
               <div key={i} title={`${LOAD_BAND_NAMES[sg.t]}`} style={{ flex: sg.len, background: ['#f59e0b', '#dc2626', '#475569'][sg.t] }} />
@@ -2008,8 +2008,8 @@
           </div>
           <div className="relative h-7 text-[10px] font-bold text-slate-400 mt-1 font-mono">
             {(() => {
-              const items = segs.map((sg, i) => ({ pct: (sg.start / totalHours) * 100, text: hasReal ? fmtMs(sg.ms) : label(startHour + sg.start), i }));
-              items.push({ pct: 100, text: hasReal ? fmtMs(endMs) : `${label(startHour)}시`, i: items.length });
+              const items = segs.map((sg, i) => ({ pct: (sg.start / totalHours) * 100, text: hasReal ? `${getKSTParts(new Date(sg.ms)).hour}시` : `${label(startHour + sg.start)}시`, i }));
+              items.push({ pct: 100, text: hasReal ? `${getKSTParts(new Date(endMs)).hour}시` : `${label(startHour)}시`, i: items.length });
               const shown = [];
               items.forEach((it) => {
                 if (it.pct === 0 || it.pct === 100) { shown.push(it); return; }
@@ -2022,6 +2022,20 @@
                 return <span key={it.i} className={`absolute whitespace-nowrap ${cls}`} style={{ left: `${it.pct}%`, top: k % 2 ? 12 : 0 }}>{it.text}</span>;
               });
             })()}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 mt-1 text-[11px] font-extrabold text-slate-600 text-center">
+            {[0, 1, 2].map((t) => {
+              const hours = segs.filter((sg) => sg.t === t).reduce((a, sg) => a + sg.len, 0);
+              const mins = Math.round(hours * 60);
+              const h = Math.floor(mins / 60);
+              const m = mins % 60;
+              const pct = totalHours ? Math.round((hours / totalHours) * 100) : 0;
+              return (
+                <div key={t} className="bg-slate-50 border border-slate-200 rounded-lg px-1 py-1.5 whitespace-nowrap overflow-hidden">
+                  <span className="inline-block w-2.5 h-2.5 rounded-[3px]" style={{ background: ['#f59e0b', '#dc2626', '#475569'][t] }} /> {LOAD_BAND_NAMES[t]}<br />{m ? `${h}시간 ${m}분` : `${h}시간`} · {pct}%
+                </div>
+              );
+            })}
           </div>
         </div>
       );
@@ -3092,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v31</title>',
+        '  <title>검침 v32</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
