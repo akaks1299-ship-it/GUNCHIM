@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v32</title>
+  <title>검침 v33</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v32</div>
+      <div style="font-size:18px;font-weight:800">검침 v33</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v32'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v33'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -3106,7 +3106,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v32</title>',
+        '  <title>검침 v33</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -3770,6 +3770,7 @@
 
       const [activeTab, setActiveTab] = useState('input');
       const swipeRef = useRef(null);
+      const [datePull, setDatePull] = useState(null);
       const [sheetSubView, setSheetSubView] = useState('electric4');
       const initialView = useMemo(() => getDefaultViewDate(workspace, initialKst), []);
       const [selectedYm, setSelectedYm] = useState(initialView.ym);
@@ -5571,19 +5572,37 @@
           }
           el = el.parentElement;
         }
-        swipeRef.current = blocked ? null : { x: t.clientX, y: t.clientY };
+        swipeRef.current = blocked ? null : { x: t.clientX, y: t.clientY, dateZone: activeTab === 'input' && (t.clientX < 28 || t.clientX > window.innerWidth - 28 || t.clientY > window.innerHeight * 0.6) };
+      };
+      const swipeMove = (e) => {
+        const st = swipeRef.current;
+        const t = e.touches && e.touches[0];
+        if (!st || !t || !st.dateZone) return;
+        const dx = t.clientX - st.x;
+        const dy = t.clientY - st.y;
+        if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) { setDatePull(null); return; }
+        setDatePull({ dir: dx < 0 ? -1 : 1, ready: Math.abs(dx) >= window.innerWidth / 3 });
       };
       const swipeEnd = (e) => {
         const st = swipeRef.current;
         swipeRef.current = null;
+        setDatePull(null);
         const t = e.changedTouches && e.changedTouches[0];
         if (!st || !t) return;
         const dx = t.clientX - st.x;
         const dy = t.clientY - st.y;
+        if (st.dateZone) {
+          if (Math.abs(dx) < window.innerWidth / 3 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+          const today = getWorkDateParts();
+          const isToday = selectedYm === today.ym && selectedDay === today.day;
+          if (isToday) { showToastMsg('오늘은 날짜 이동이 안 돼요', 'warn'); return; }
+          moveDay(dx < 0 ? -1 : 1);
+          window.scrollTo({ top: 0 });
+          return;
+        }
         if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
         const i = TAB_ORDER.indexOf(activeTab);
         if (i < 0) return;
-        // 왼쪽으로 밀면 다음 메뉴, 오른쪽으로 밀면 이전 메뉴 (끝에서는 반대쪽 끝으로 순환)
         const ni = (i + (dx < 0 ? 1 : -1) + TAB_ORDER.length) % TAB_ORDER.length;
         setActiveTab(TAB_ORDER[ni]);
         window.scrollTo({ top: 0 });
@@ -5908,7 +5927,8 @@
             </div>
           )}
 
-          <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4" onTouchStart={swipeStart} onTouchEnd={swipeEnd}>
+          <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-2 sm:pt-4" onTouchStart={swipeStart} onTouchMove={swipeMove} onTouchEnd={swipeEnd}>
+            {datePull && (<div className={`fixed top-1/2 -translate-y-1/2 z-50 w-14 h-14 rounded-full flex items-center justify-center text-3xl font-extrabold text-white shadow-lg ${datePull.ready ? 'bg-sky-600' : 'bg-slate-400/80'} ${datePull.dir < 0 ? 'left-3' : 'right-3'}`}>{datePull.dir < 0 ? '◀' : '▶'}</div>)}
             {/* ============================================================== */}
             {/* TAB 1: 현장 검침 입력 & 수기 일지 작성용 고정 결과 표 */}
             {/* ============================================================== */}
