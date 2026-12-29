@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v47.12.29.17</title>
+  <title>검침 v48.12.29.17</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v47.12.29.17</div>
+      <div style="font-size:18px;font-weight:800">검침 v48.12.29.17</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v47.12.29.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v48.12.29.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -2004,8 +2004,8 @@
         if (Number.isFinite(o.max) && o.max >= d.min && o.max <= 60) d.max = o.max;
         if (typeof o.flip === 'boolean') d.flip = o.flip;
         if (typeof o.open === 'boolean') d.open = o.open;
-        // 계량기 순서는 산업용 → 일반용으로 고정 (예전에 'gen'으로 저장된 값이 있어도 무시하고 항상 산업 → 일반)
-        d.first = 'ind';
+        // 계량기 순서: 기본 산업용 → 일반용('ind'), 사용자가 'gen'으로 바꿔 저장했으면 그대로 복원
+        d.first = o.first === 'gen' ? 'gen' : 'ind';
         if (o.base === 'now' || o.base === 'target') d.base = o.base;
       } catch (e) {}
       return d;
@@ -2150,8 +2150,8 @@
         { id: 'gen', label: '일반용', nums: gen },
       ];
       const withInfo = (b) => ({ ...b, cfg: getMeterCfg(b.id), sync: getMeterSync(b.id) });
-      // 순서는 산업 먼저 → 일반 먼저로 고정 (사용자 요청: "고정이야 산업 -> 일반") — pref.first가 'gen'으로 저장돼 있어도 무시
-      const seq = [base[0], base[1]];
+      // 순서 버튼(산업 먼저 / 일반 먼저, 기본 산업 먼저)으로 고른 순서대로 계산
+      const seq = pref.first === 'gen' ? [base[1], base[0]] : [base[0], base[1]];
       const orders = [{ steps: seq.map(withInfo), order: seq[0].label.replace('용', '') + ' 먼저' }];
       const notReady = orders[0].steps.filter((st) => !st.cfg.configured || !st.sync);
       // 정렬: 기준 시각(기본 현재시간)과 가장 가까운 시간부터
@@ -2190,7 +2190,6 @@
         else setPlanAlarm(c.s0, c.legs.slice(1).map((l) => l.gap), c.good, c.order);
       };
       const numsTxt = (n) => n.join('→');
-      const best = plans.length ? plans[0] : null;   // 지금과 가장 가까운 추천 1개
       // 자동 확장(relaxed) 안내 문구 — 정확 일치 없음(2단계)·30분 밖 확장(3단계) 구분
       const relaxNote = (list) => {
         const top = list && list[0];
@@ -2213,6 +2212,37 @@
           </span>
         </div>
       );
+      // 접힌 상태용 슬림 한 줄 (384px 모바일에서도 검침 카드가 밀리지 않도록)
+      const fmtRelShort = (deltaMs) => {
+        const s = Math.max(0, Math.round(deltaMs / 1000));
+        if (s < 60) return `${s}초 후`;
+        if (s < 3600) return `${Math.floor(s / 60)}분 후`;
+        return `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분 후`;
+      };
+      const planSlimRow = (c, isPinnedRow = false) => (
+        <div
+          key={`slim-${c.order || ''}-${c.s0}`}
+          onClick={() => toggleAlarm(c)}
+          title={isPinnedRow ? '누르면 알람 해제' : '누르면 5분·10초 전 알림'}
+          className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-sm cursor-pointer active:scale-[0.99] ${isSet(c.s0, c.order) ? 'ring-2 ring-blue-500 ' : ''}${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50'}`}
+        >
+          <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums whitespace-nowrap">{(isPinnedRow || isSet(c.s0, c.order)) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
+          {c.order && <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full whitespace-nowrap ${orderCls(c.order)}`}>{c.order}</span>}
+          {isPinnedRow ? (
+            <span className="text-[11px] font-extrabold text-blue-700 whitespace-nowrap">고정됨</span>
+          ) : (
+            <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">{fmtRelShort(c.s0 - now)}</span>
+          )}
+          <span className={`ml-auto text-[10px] font-extrabold px-1.5 py-0.5 rounded-full whitespace-nowrap ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+            대기 {c.legs.slice(1).map((l) => l.gap).join('·') || '-'}초
+          </span>
+        </div>
+      );
+      // 접힌 상태 추천: 고정된 알람이 있으면 맨 위 고정 행 + 나머지 추천 2개, 없으면 가까운 추천 최대 3개
+      const pinnedItem = pinned
+        ? { s0: planAlarm.s0, good: planAlarm.good, order: planAlarm.order, legs: [{ gap: 0 }, ...planAlarm.gaps.map((gap) => ({ gap }))] }
+        : null;
+      const foldedPlans = (pinned ? plans.filter((c) => c.s0 !== planAlarm.s0) : plans).slice(0, pinned ? 2 : 3);
       return (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
           <div className="flex items-center gap-3 flex-wrap">
@@ -2256,20 +2286,16 @@
             <div className="mt-2">
               {notReady.length > 0 ? (
                 <div className="text-[11px] font-extrabold text-amber-700">{notReady.map((o) => o.label).join('·')} 번호 시계를 먼저 맞춰 주세요 (⚙️ → 맞추기)</div>
-              ) : pinned ? (
+              ) : (foldedPlans.length === 0 && !pinnedItem) ? (
+                <div className="text-xs font-bold text-slate-400">추천할 시작 시각이 없어요.</div>
+              ) : (
                 <div className="space-y-1">
-                  {planRow({ s0: planAlarm.s0, good: planAlarm.good, order: planAlarm.order, legs: [{ gap: 0 }, ...planAlarm.gaps.map((gap) => ({ gap }))] })}
-                  <div className="text-[10px] font-bold text-slate-400 text-center">📌 고정됨 · 누르면 해제</div>
-                </div>
-              ) : best ? (
-                <div className="space-y-0.5">
-                  {planRow(best)}
-                  {best.relaxed && (
+                  {pinnedItem && planSlimRow(pinnedItem, true)}
+                  {foldedPlans.map((c) => planSlimRow(c))}
+                  {plans.length > 0 && plans[0].relaxed && (
                     <div className="text-[10px] font-bold text-amber-700 text-center">설정 {pref.min}~{pref.max}초 밖 · 가까운 시간 자동 확장</div>
                   )}
                 </div>
-              ) : (
-                <div className="text-xs font-bold text-slate-400">추천할 시작 시각이 없어요.</div>
               )}
             </div>
           )}
@@ -2316,7 +2342,15 @@
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span>순서</span>
-                  <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-700">산업용 → 일반용 (고정)</span>
+                  <button
+                    type="button"
+                    onClick={() => savePref({ first: pref.first === 'gen' ? 'ind' : 'gen' })}
+                    title="눌러서 검침 순서 변경"
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold active:scale-95 ${pref.first === 'gen' ? 'bg-sky-500 border-sky-600 text-white' : 'bg-violet-600 border-violet-700 text-white'}`}
+                  >
+                    {pref.first === 'gen' ? '일반용 → 산업용' : '산업용 → 일반용'}
+                  </button>
+                  <span className="text-[10px] font-bold text-slate-400">순서 변경 · 탭</span>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap text-xs font-bold text-slate-700">
@@ -3183,7 +3217,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v47.12.29.17</title>',
+        '  <title>검침 v48.12.29.17</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
