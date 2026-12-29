@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v46</title>
+  <title>검침 v47.12.29.17</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v46</div>
+      <div style="font-size:18px;font-weight:800">검침 v47.12.29.17</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v46'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v47.12.29.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -1515,6 +1515,51 @@
         .sort((x, y) => Math.abs(x.s0 - baseMs) - Math.abs(y.s0 - baseMs))
         .slice(0, limit);
     }
+    // ⏱ 최적 시간 추천: 조건(min~max초)에 딱 맞는 시간이 없어도 항상 최소 1개를 돌려준다 (단계별 자동 확장).
+    // - 1단계: 기존과 같은 30분 범위에서 설정 min~max초에 정확히 맞는(good) 후보 → relaxed: false
+    // - 2단계: 정확 일치가 0건이면 기준 시각 앞뒤 30분(지금 이후만) 안의 전체 후보 중
+    //         초과 대기(extra)가 가장 짧고 기준 시각에 가까운 순으로 반환 → relaxed: true, relaxedStage: 2
+    // - 3단계: 주기가 길어 30분 안에 후보 자체가 0건이면 now+5초부터 max(cycle*5, 2시간)까지 넓혀
+    //         가장 적합한 후보를 반환 → relaxed: true, relaxedStage: 3
+    // 후보의 c.good은 그대로 두어(정확 일치가 아니면 false) 화면에서 앰버(대기 X초) 표시를 유지한다.
+    // relaxedMax = 반환한 후보들 중 가장 긴 대기(gap) 초 — 안내 문구용.
+    function findPlanChains(steps, baseMs, minS, maxS, limit, nowMs) {
+      if (!Array.isArray(steps) || !steps.length) return [];
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const { info, nextStart } = meterChainSetup(steps);
+      if (!info.length || !(info[0].cycle > 0)) return [];
+      const scan = (from, to) => {
+        const need = Math.ceil((to - from) / Math.max(1000, info[0].cycle)) + 2;
+        return chainCandidates(info, nextStart, baseMs, from, to, minS, maxS, Math.min(6000, Math.max(1, need)));
+      };
+      const byDist = (x, y) => Math.abs(x.s0 - baseMs) - Math.abs(y.s0 - baseMs);
+      const byExtraThenDist = (x, y) => (x.extra - y.extra) || (Math.abs(x.s0 - baseMs) - Math.abs(y.s0 - baseMs));
+      const finish = (picked, relaxed, stage) => {
+        if (!picked.length) return [];
+        const list = picked.slice().sort(byDist).slice(0, limit);
+        const relaxedMax = relaxed
+          ? list.reduce((m, c) => Math.max(m, ...c.legs.slice(1).map((l) => l.gap), 0), 0)
+          : 0;
+        return list.map((c) => ({ ...c, relaxed, relaxedStage: stage, relaxedMax }));
+      };
+      const from30 = Math.max(now + 5000, baseMs - SEARCH_WINDOW_MS);   // 이미 지난 시각은 제외
+      const to30full = Math.max(from30 + info[0].cycle, baseMs + SEARCH_WINDOW_MS);
+      // 1단계: 설정 범위에 정확히 맞는 후보 (기존 findMatchingChains와 같은 범위·정렬)
+      const c30 = scan(from30, to30full);
+      const exact = c30.filter((c) => c.good).sort(byDist).slice(0, limit);
+      if (exact.length) return finish(exact, false, 0);
+      // 2단계: 30분 범위(기준 시각 앞뒤 30분, 지금 이후만) 안의 전체 후보 중 적게 기다리고 가까운 순
+      const to30 = Math.max(from30, baseMs + SEARCH_WINDOW_MS);
+      const pool = c30.filter((c) => c.s0 <= to30);
+      if (pool.length) {
+        return finish(pool.slice().sort(byExtraThenDist).slice(0, limit), true, 2);
+      }
+      // 3단계(최후 안전망): 긴 주기 계량기라 30분 안에 후보가 없을 때 — 더 넓게 훑어 가장 적합한 후보
+      const from3 = now + 5000;
+      const to3 = from3 + Math.max(info[0].cycle * 5, 2 * 3600000);
+      const c3 = scan(from3, to3);
+      return finish(c3.length ? c3.slice().sort(byExtraThenDist).slice(0, limit) : [], true, 3);
+    }
 
     // ---- 검침 최적 시간 추천 (지금 시각 · 목표 시각 기준 · 계량기 사이 이동시간 반영) -------------
     // ---- ⏰ 최적 시간 알람: 시간을 누르면 시작 5분 전 + 10초 전 두 번 소리·진동·알림 (이 기기·이 페이지가 열려 있을 때) ----
@@ -1959,7 +2004,8 @@
         if (Number.isFinite(o.max) && o.max >= d.min && o.max <= 60) d.max = o.max;
         if (typeof o.flip === 'boolean') d.flip = o.flip;
         if (typeof o.open === 'boolean') d.open = o.open;
-        if (o.first === 'ind' || o.first === 'gen') d.first = o.first;
+        // 계량기 순서는 산업용 → 일반용으로 고정 (예전에 'gen'으로 저장된 값이 있어도 무시하고 항상 산업 → 일반)
+        d.first = 'ind';
         if (o.base === 'now' || o.base === 'target') d.base = o.base;
       } catch (e) {}
       return d;
@@ -2104,8 +2150,8 @@
         { id: 'gen', label: '일반용', nums: gen },
       ];
       const withInfo = (b) => ({ ...b, cfg: getMeterCfg(b.id), sync: getMeterSync(b.id) });
-      // 순서 버튼(산업 먼저 / 일반 먼저, 기본 산업 먼저)으로 고른 한 가지 순서만 계산
-      const seq = pref.first === 'gen' ? [base[1], base[0]] : [base[0], base[1]];
+      // 순서는 산업 먼저 → 일반 먼저로 고정 (사용자 요청: "고정이야 산업 -> 일반") — pref.first가 'gen'으로 저장돼 있어도 무시
+      const seq = [base[0], base[1]];
       const orders = [{ steps: seq.map(withInfo), order: seq[0].label.replace('용', '') + ' 먼저' }];
       const notReady = orders[0].steps.filter((st) => !st.cfg.configured || !st.sync);
       // 정렬: 기준 시각(기본 현재시간)과 가장 가까운 시간부터
@@ -2123,13 +2169,15 @@
       let plans = [];
       if (notReady.length === 0) {
         // 기본: 지금부터 30분 이내, 대기 시간 조건에 맞는 시작 시각을 가까운 순으로
-        plans = findMatchingChains(orders[0].steps, now, pref.min, pref.max, 5)
+        // (조건에 맞는 시간이 없으면 2·3단계 자동 확장 후보를 항상 돌려준다)
+        plans = findPlanChains(orders[0].steps, now, pref.min, pref.max, 5, now)
           .map((c) => ({ ...c, order: orders[0].order }))
           .sort(nearTo(now));
       }
       // 🔍 맞는 시간 검색 결과 — 조건(목표 시각·이동 시간·순서)이 바뀌면 바로 이 기준으로 다시 계산됨
+      // (검색도 자동 확장 적용: 정확 일치가 없으면 가까운 시간을 항상 1개 이상 표시)
       const matches = showSearch && notReady.length === 0
-        ? findMatchingChains(orders[0].steps, baseMs, pref.min, pref.max, 6)
+        ? findPlanChains(orders[0].steps, baseMs, pref.min, pref.max, 6, now)
             .map((c) => ({ ...c, order: orders[0].order }))
             .sort(nearTo(baseMs))
         : [];
@@ -2143,6 +2191,16 @@
       };
       const numsTxt = (n) => n.join('→');
       const best = plans.length ? plans[0] : null;   // 지금과 가장 가까운 추천 1개
+      // 자동 확장(relaxed) 안내 문구 — 정확 일치 없음(2단계)·30분 밖 확장(3단계) 구분
+      const relaxNote = (list) => {
+        const top = list && list[0];
+        if (!top || !top.relaxed) return '';
+        return top.relaxedStage === 3
+          ? `30분 안에 후보가 없어 더 넓게 찾아 가장 가까운 시간을 표시해요 (최대 ${top.relaxedMax}초 대기)`
+          : `설정 ${pref.min}~${pref.max}초에 맞는 시간이 없어 자동 확장해 가까운 시간을 표시해요 (최대 ${top.relaxedMax}초 대기)`;
+      };
+      const plansNote = relaxNote(plans);
+      const matchesNote = relaxNote(matches);
       const planRow = (c) => (
         <div key={`${c.order || ''}-${c.s0}`} onClick={() => toggleAlarm(c)} className={`flex items-center gap-2 flex-wrap rounded-lg border px-2.5 py-1.5 cursor-pointer active:scale-[0.99] ${isSet(c.s0, c.order) ? 'ring-2 ring-blue-500 ' : ''}${c.good ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
           <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0, c.order) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
@@ -2204,7 +2262,12 @@
                   <div className="text-[10px] font-bold text-slate-400 text-center">📌 고정됨 · 누르면 해제</div>
                 </div>
               ) : best ? (
-                planRow(best)
+                <div className="space-y-0.5">
+                  {planRow(best)}
+                  {best.relaxed && (
+                    <div className="text-[10px] font-bold text-amber-700 text-center">설정 {pref.min}~{pref.max}초 밖 · 가까운 시간 자동 확장</div>
+                  )}
+                </div>
               ) : (
                 <div className="text-xs font-bold text-slate-400">추천할 시작 시각이 없어요.</div>
               )}
@@ -2252,17 +2315,8 @@
                   <span>초</span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span>먼저</span>
-                  {[['ind', '산업 먼저'], ['gen', '일반 먼저']].map(([k, l]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => savePref({ first: k })}
-                      className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold active:scale-95 ${pref.first === k ? (k === 'ind' ? 'bg-violet-600 border-violet-700 text-white' : 'bg-sky-500 border-sky-600 text-white') : 'bg-white border-slate-300 text-slate-500'}`}
-                    >
-                      {l}
-                    </button>
-                  ))}
+                  <span>순서</span>
+                  <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-700">산업용 → 일반용 (고정)</span>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap text-xs font-bold text-slate-700">
@@ -2329,7 +2383,7 @@
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-extrabold text-blue-900">🔍 검색 결과 ({orders[0].order} · 가까운 순 최대 6개) · 누르면 5분·10초 전 알림</span>
                     <span className="text-[11px] font-bold text-blue-700">
-                      대기 {pref.min}~{pref.max}초 · {baseMs === now ? '지금부터 30분' : `${targetStr} 앞뒤 30분`}
+                      대기 {pref.min}~{pref.max}초 · {matchesNote ? (matches[0].relaxedStage === 3 ? '30분 밖까지 자동 확장' : `자동 확장 (${baseMs === now ? '지금부터 30분' : `${targetStr} 앞뒤 30분`})`) : (baseMs === now ? '지금부터 30분' : `${targetStr} 앞뒤 30분`)}
                     </span>
                     <button
                       type="button"
@@ -2344,24 +2398,35 @@
                       조건에 맞는 시간이 없어요. 대기 시간 범위를 넓혀 보세요.
                     </div>
                   ) : (
-                    matches.map((c) => (
-                      <div key={`${c.order || ''}-${c.s0}`} onClick={() => { if (c.s0 > now || isSet(c.s0, c.order)) toggleAlarm(c); }} className={`flex items-center gap-2 flex-wrap rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 active:scale-[0.99] ${c.s0 > now ? 'cursor-pointer' : 'opacity-50'} ${isSet(c.s0, c.order) ? 'ring-2 ring-blue-500' : ''}`}>
-                        <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0, c.order) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
+                    <>
+                      {matchesNote && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-extrabold px-2.5 py-1.5">
+                          {matchesNote}
+                        </div>
+                      )}
+                      {matches.map((c) => (
+                        <div key={`${c.order || ''}-${c.s0}`} onClick={() => { if (c.s0 > now || isSet(c.s0, c.order)) toggleAlarm(c); }} className={`flex items-center gap-2 flex-wrap rounded-lg border ${c.good ? 'border-emerald-300 bg-white' : 'border-amber-300 bg-amber-50'} px-2.5 py-1.5 active:scale-[0.99] ${c.s0 > now ? 'cursor-pointer' : 'opacity-50'} ${isSet(c.s0, c.order) ? 'ring-2 ring-blue-500' : ''}`}>
+                          <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums">{isSet(c.s0, c.order) ? '🔔 ' : ''}{fmtHMS(c.s0)}</span>
           {c.order && <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full ${orderCls(c.order)}`}>{c.order}</span>}
-                        <span className="text-[11px] font-bold text-slate-500">시작 · {c.s0 > now ? `${fmtDur((c.s0 - now) / 1000)} 후` : `${fmtDur((now - c.s0) / 1000)} 전 (지남)`}</span>
-                        <span className="ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
-                          대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초
-                        </span>
-                      </div>
-                    ))
+                          <span className="text-[11px] font-bold text-slate-500">시작 · {c.s0 > now ? `${fmtDur((c.s0 - now) / 1000)} 후` : `${fmtDur((now - c.s0) / 1000)} 전 (지남)`}</span>
+                          <span className={`ml-auto text-[11px] font-extrabold px-2 py-0.5 rounded-full ${c.good ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                            대기 {c.legs.slice(1).map((l) => l.gap).join('·')}초{c.good ? '' : ' · 범위 밖'}
+                          </span>
+                        </div>
+                      ))}
+                    </>
                   )}
                 </div>
               ) : plans.length === 0 ? (
-                <div className="text-xs font-bold text-slate-400">지금부터 30분 안에 조건에 맞는 시간이 없어요. 🔍로 검침 시각 전후를 찾아보세요.</div>
+                <div className="text-xs font-bold text-slate-400">추천할 시작 시각이 없어요.</div>
               ) : (
-                /* 현재 시각 기준 추천 */
+                /* 현재 시각 기준 추천 (조건에 맞는 시간이 없으면 자동 확장) */
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-500">지금부터 30분 이내 · 가까운 순 · 시간을 누르면 5분·10초 전 알림</div>
+                  {plansNote ? (
+                    <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-extrabold px-2.5 py-1.5">{plansNote}</div>
+                  ) : (
+                    <div className="text-[11px] font-bold text-slate-500">지금부터 30분 이내 · 가까운 순 · 시간을 누르면 5분·10초 전 알림</div>
+                  )}
                   {plans.map((c) => planRow(c))}
                 </div>
               )}
@@ -3118,7 +3183,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v46</title>',
+        '  <title>검침 v47.12.29.17</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5693,8 +5758,10 @@
                 <div className="min-w-0">
                   <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate flex items-center gap-1.5">
                     <span>검침</span>
-                    <span className="text-[11px] sm:text-xs font-bold text-slate-300">{APP_VERSION}</span>
+                    <span className="hidden sm:inline text-[11px] sm:text-xs font-bold text-slate-300">{APP_VERSION}</span>
                   </h1>
+                  {/* 모바일(384px)에서는 버전이 잘리지 않도록 제목 아래 한 줄에 표시 */}
+                  <p className="sm:hidden text-[10px] font-bold text-slate-300 leading-none font-mono whitespace-nowrap">{APP_VERSION}</p>
                   <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300">
                     {lastSavedNote
                       ? `최근: ${lastSavedNote} (${lastSyncedAt || '완료'})`
