@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v48.12.29.17</title>
+  <title>검침 v49.12.31.17</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v48.12.29.17</div>
+      <div style="font-size:18px;font-weight:800">검침 v49.12.31.17</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,7 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v48.12.29.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'v49.12.31.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -260,6 +260,15 @@
     function calcSimpleDiff(curr, base) {
       if (!isValidNum(curr) || !isValidNum(base)) return null;
       return (toCents(curr) - toCents(base)) / 100;
+    }
+
+    // 월말검침 계량기(동·서 층별, 임차기관, 전기차)는 5자리 계량기다.
+    // 99999 다음에 00000으로 한 바퀴 돌면 당월 지침이 전월 지침보다 작아지므로 100000을 더해 사용량을 계산한다.
+    const METER_ROLLOVER_5 = 100000;
+    function calcMeterDiff(curr, base) {
+      if (!isValidNum(curr) || !isValidNum(base)) return null;
+      const d = (toCents(curr) - toCents(base)) / 100;
+      return d < 0 ? d + METER_ROLLOVER_5 : d;
     }
 
     const fmtIntComma = (v) =>
@@ -3046,6 +3055,10 @@
       const evC = me.evCurr || ['', '', ''];
       const evBSum = evB.every(isValidNum) ? Number(evB[0]) + Number(evB[1]) + Number(evB[2]) : '';
       const evCSum = evC.every(isValidNum) ? Number(evC[0]) + Number(evC[1]) + Number(evC[2]) : '';
+      const evDiffEach4 = [0, 1, 2].map((i) => calcMeterDiff(evC[i], evB[i]));
+      const evDiffTotal = evDiffEach4.some((v) => v !== null)
+        ? Math.round(evDiffEach4.reduce((a, v) => a + (v ?? 0), 0) * 100) / 100
+        : '';
 
       const sheet4Rows = [
         [{ v: `${yearNum}년 ${monthNum}월 월말 전용 검침 마감표 (익월 1일 아침 검침)`, s: 1 }],
@@ -3060,7 +3073,7 @@
         ...TENANT_NAMES.map((name) => {
           const b = me.tenantsBase?.[name];
           const c = me.tenantsCurr?.[name];
-          const diff = calcSimpleDiff(c, b);
+          const diff = calcMeterDiff(c, b);
           return [
             { v: name, s: 3 },
             { v: isValidNum(b) ? Number(b) : '', s: 4 },
@@ -3079,7 +3092,7 @@
         ...['4 중간부하', '5 최대부하', '6 경부하'].map((label, idx) => {
           const b = evB[idx];
           const c = evC[idx];
-          const diff = calcSimpleDiff(c, b);
+          const diff = calcMeterDiff(c, b);
           return [
             { v: label, s: 3 },
             { v: isValidNum(b) ? Number(b) : '', s: 4 },
@@ -3091,7 +3104,7 @@
           { v: '합계', s: 2 },
           { v: evBSum, s: 7 },
           { v: evCSum, s: 7 },
-          { v: calcSimpleDiff(evCSum, evBSum) ?? '', s: 7 },
+          { v: evDiffTotal, s: 7 },
         ],
         [],
         [{ v: '[3] 동·서 층별 월말 검침', s: 1 }],
@@ -3099,7 +3112,7 @@
         ...FLOOR_KEYS.map((k) => {
           const b = me.floorsBase?.[k];
           const c = me.floorsCurr?.[k];
-          return [{ v: k, s: 3 }, { v: isValidNum(b) ? Number(b) : '', s: 4 }, { v: isValidNum(c) ? Number(c) : '', s: 4 }, { v: calcSimpleDiff(c, b) ?? '', s: 7 }];
+          return [{ v: k, s: 3 }, { v: isValidNum(b) ? Number(b) : '', s: 4 }, { v: isValidNum(c) ? Number(c) : '', s: 4 }, { v: calcMeterDiff(c, b) ?? '', s: 7 }];
         }),
         [
         ],
@@ -3217,7 +3230,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v48.12.29.17</title>',
+        '  <title>검침 v49.12.31.17</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -8694,7 +8707,7 @@
         const floorSum = (ks) => {
           let s = 0, any = false;
           ks.forEach((k) => {
-            const dd = calcSimpleDiff(me.floorsCurr?.[k], me.floorsBase?.[k]);
+            const dd = calcMeterDiff(me.floorsCurr?.[k], me.floorsBase?.[k]);
             if (dd !== null) { s += dd; any = true; }
           });
           return any ? Math.round(s * 100) / 100 : null;
@@ -8834,17 +8847,17 @@
       // 층별: 가장 최근 데이터가 있는 월 기준
       const fm = Object.keys(workspace.months || {}).sort().reverse().find((k) => {
         const me = workspace.months[k].monthEnd || {};
-        return FLOOR_KEYS.every((f) => calcSimpleDiff(me.floorsCurr?.[f], me.floorsBase?.[f]) !== null);
+        return FLOOR_KEYS.every((f) => calcMeterDiff(me.floorsCurr?.[f], me.floorsBase?.[f]) !== null);
       });
       if (fm) {
         const me = workspace.months[fm].monthEnd;
-        const rows = FLOOR_KEYS.map((k) => ({ k, v: calcSimpleDiff(me.floorsCurr[k], me.floorsBase[k]) }));
+        const rows = FLOOR_KEYS.map((k) => ({ k, v: calcMeterDiff(me.floorsCurr[k], me.floorsBase[k]) }));
         const top = rows.reduce((a, o) => (o.v > a.v ? o : a));
         const sum = rows.reduce((a, o) => a + o.v, 0);
         add('info', '🏢', `${fm} 층별 최다 사용: ${top.k}`, `${fmtIntComma(top.v)} (전체 ${(sum > 0 ? (top.v / sum) * 100 : 0).toFixed(0)}%)로 가장 많이 썼습니다.`);
         const pm = workspace.months[shiftMonth(fm, -1)]?.monthEnd;
         if (pm) {
-          const ch = rows.map((o) => ({ ...o, p: calcSimpleDiff(pm.floorsCurr?.[o.k], pm.floorsBase?.[o.k]) }))
+          const ch = rows.map((o) => ({ ...o, p: calcMeterDiff(pm.floorsCurr?.[o.k], pm.floorsBase?.[o.k]) }))
             .filter((o) => o.p !== null && o.p > 0).map((o) => ({ ...o, d: pctDelta(o.v, o.p) }))
             .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
           if (ch) add(Math.abs(ch.d) > 25 ? 'warn' : 'info', '🔀', `전월 대비 변동 최대: ${ch.k} ${ch.d > 0 ? '+' : ''}${ch.d.toFixed(0)}%`, `${fmtIntComma(ch.p)} → ${fmtIntComma(ch.v)}입니다.`);
@@ -9836,7 +9849,7 @@
         keys.some((k) => isValidNum(o[k]))
           ? keys.reduce((a, k) => a + (isValidNum(o[k]) ? toCents(o[k]) : 0), 0) / 100
           : null;
-      const ds = keys.map((k) => calcSimpleDiff(curr[k], base[k]));
+      const ds = keys.map((k) => calcMeterDiff(curr[k], base[k]));
       const dSum = ds.some((d) => d !== null)
         ? Math.round(ds.reduce((a, d) => a + (d ?? 0), 0) * 100) / 100
         : null;
@@ -9882,7 +9895,7 @@
                     />
                   </td>
                   <td className="border border-slate-200 px-3 py-2 text-right font-extrabold whitespace-nowrap">
-                    {fmtIntComma(calcSimpleDiff(curr[k], base[k]))}
+                    {fmtIntComma(calcMeterDiff(curr[k], base[k]))}
                   </td>
                 </tr>
               ))}
@@ -9954,7 +9967,10 @@
       const evCurrSum = evCurr.some(isValidNum)
         ? evCurr.reduce((acc, v) => acc + (isValidNum(v) ? toCents(v) : 0), 0) / 100
         : null;
-      const evDiffSum = calcSimpleDiff(evCurrSum, evBaseSum);
+      const evDiffEach = [0, 1, 2].map((i) => calcMeterDiff(evCurr[i], evBase[i]));
+      const evDiffSum = evDiffEach.some((v) => v !== null)
+        ? Math.round(evDiffEach.reduce((a, v) => a + (v ?? 0), 0) * 100) / 100
+        : null;
 
       const SECTION_LABEL = { tenant: '임차기관', ev: '전기차 충전기', dong: '동 층별', seo: '서 층별' };
 
@@ -10005,7 +10021,7 @@
               k,
               fmtIntComma(isValidNum(floorsBase[k]) ? floorsBase[k] : null),
               fmtIntComma(isValidNum(floorsCurr[k]) ? floorsCurr[k] : null),
-              fmtIntComma(calcSimpleDiff(floorsCurr[k], floorsBase[k])),
+              fmtIntComma(calcMeterDiff(floorsCurr[k], floorsBase[k])),
             ].join('\t')
           ),
         ];
@@ -10018,7 +10034,7 @@
               n,
               fmtIntComma(isValidNum(tenantsBase[n]) ? tenantsBase[n] : null),
               fmtIntComma(isValidNum(tenantsCurr[n]) ? tenantsCurr[n] : null),
-              fmtIntComma(calcSimpleDiff(tenantsCurr[n], tenantsBase[n])),
+              fmtIntComma(calcMeterDiff(tenantsCurr[n], tenantsBase[n])),
             ].join('\t')
           ),
           '',
@@ -10029,7 +10045,7 @@
               lbl,
               fmtIntComma(isValidNum(evBase[i]) ? evBase[i] : null),
               fmtIntComma(isValidNum(evCurr[i]) ? evCurr[i] : null),
-              fmtIntComma(calcSimpleDiff(evCurr[i], evBase[i])),
+              fmtIntComma(calcMeterDiff(evCurr[i], evBase[i])),
             ].join('\t')
           ),
           ['합계', fmtIntComma(evBaseSum), fmtIntComma(evCurrSum), fmtIntComma(evDiffSum)].join('\t'),
@@ -10133,7 +10149,7 @@
                         />
                       </td>
                       <td className="border border-slate-200 px-3 py-2 text-right font-extrabold text-emerald-800 whitespace-nowrap">
-                        {fmtIntComma(calcSimpleDiff(evCurr[idx], evBase[idx]))}
+                        {fmtIntComma(calcMeterDiff(evCurr[idx], evBase[idx]))}
                       </td>
                     </tr>
                   ))}
@@ -10224,7 +10240,7 @@
                         />
                       </td>
                       <td className="border border-slate-200 px-3 py-2 text-right font-extrabold text-amber-800 whitespace-nowrap">
-                        {fmtIntComma(calcSimpleDiff(tenantsCurr[name], tenantsBase[name]))}
+                        {fmtIntComma(calcMeterDiff(tenantsCurr[name], tenantsBase[name]))}
                       </td>
                     </tr>
                   ))}
