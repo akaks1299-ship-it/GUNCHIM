@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0f172a" />
   <meta name="application-name" content="검침관리" />
   <meta name="description" content="경남무역회관 전기 월 검침 통합 관리 시스템" />
-  <title>검침 v49.12.31.17</title>
+  <title>검침 P</title>
 
   <!-- PWA 매니페스트 · 홈 화면 아이콘 (탭 파비콘도 같은 계기판 PNG 아이콘) -->
   <link rel="manifest" href="./manifest.json" />
@@ -52,7 +52,7 @@
 <body class="bg-slate-100 text-slate-900 min-h-screen">
   <div id="root">
     <div style="padding:48px 20px;text-align:center;font-family:sans-serif;color:#334155">
-      <div style="font-size:18px;font-weight:800">검침 v49.12.31.17</div>
+      <div style="font-size:18px;font-weight:800">검침 P</div>
       <div id="root-loading-msg" style="margin-top:10px;font-size:14px">불러오는 중…</div>
     </div>
   </div>
@@ -82,7 +82,8 @@
   <!-- 메인 애플리케이션 소스 -->
   <script id="app-source" type="text/babel">
     const { useState, useEffect, useMemo, useRef, useCallback } = React;
-    const APP_VERSION = 'v49.12.31.17'; // 업데이트할 때마다 숫자를 올리고 사용자에게 알린다 (휴대폰 캐시 구버전 확인용)
+    const APP_VERSION = 'P'; // 버전 숫자·날짜 없이 끝에 P 표기 (최근 업데이트 시에만 색상 강조)
+    const APP_VERSION_RECENT = true;
     try { document.title = '검침 ' + APP_VERSION; } catch (e) {}
 
     // =========================================================================
@@ -2108,7 +2109,7 @@
         </div>
       );
     }
-    function MeterTimingPlanner({ ind, gen, isLastDay }) {
+    function MeterTimingPlanner({ ind, gen, isLastDay, targetYmd }) {
       const [, setTick] = useState(0);
       const [pref, setPref] = useState(loadPlanPref);
       const [showSearch, setShowSearch] = useState(false);
@@ -2262,27 +2263,43 @@
                 {targetStr} 까지 <span className="font-mono text-slate-800">{fmtDur(remain)}</span>
               </div>
             )}
-            <div className="w-full">
-              <div className="text-[11px] font-extrabold text-slate-500">{loadBandInfo().season} 시간대{loadBandInfo().note ? ` · ${loadBandInfo().note}` : ''} · 지금 {LOAD_BAND_NAMES[(loadBandInfo().segments.find(([a, b]) => { const h = getKSTParts().hour + getKSTParts().minute / 60; return h >= a && h < b; }) || [0, 0, 2])[2]]}</div>
-              <div className="relative mt-1.5">
-                <div className="flex h-[22px] rounded-lg overflow-hidden">
-                  {loadBandInfo().segments.map(([a, b, t], i) => (
-                    <div key={i} title={`${LOAD_BAND_NAMES[t]} ${a}~${b}시`} style={{ flex: b - a, background: ['#f59e0b', '#dc2626', '#475569'][t] }} />
-                  ))}
+            {(() => {
+              const nowKst = getKSTParts(new Date(now));
+              const selYmd = targetYmd || nowKst.ymd;
+              const isSelToday = selYmd === nowKst.ymd;
+              const [selY, selM, selD] = selYmd.split('-').map(Number);
+              const selBandDate = isSelToday ? new Date(now) : new Date(Date.UTC(selY, selM - 1, selD, 12 - 9));
+              const bandInfo = loadBandInfo(selBandDate);
+              const nowHourDec = nowKst.hour + nowKst.minute / 60;
+              const curBandIdx = (bandInfo.segments.find(([a, b]) => nowHourDec >= a && nowHourDec < b) || [0, 0, 2])[2];
+              return (
+                <div className="w-full">
+                  <div className="text-[11px] font-extrabold text-slate-500">
+                    {isSelToday ? '' : `${selM}/${selD} `}{bandInfo.season} 시간대{bandInfo.note ? ` · ${bandInfo.note}` : ''}{isSelToday ? ` · 지금 ${LOAD_BAND_NAMES[curBandIdx]}` : ''}
+                  </div>
+                  <div className="relative mt-1.5">
+                    <div className="flex h-[22px] rounded-lg overflow-hidden">
+                      {bandInfo.segments.map(([a, b, t], i) => (
+                        <div key={i} title={`${LOAD_BAND_NAMES[t]} ${a}~${b}시`} style={{ flex: b - a, background: ['#f59e0b', '#dc2626', '#475569'][t] }} />
+                      ))}
+                    </div>
+                    {isSelToday && (
+                      <div className="absolute -top-1 w-[3px] h-[30px] bg-slate-900 rounded" style={{ left: `calc(${((nowKst.hour * 60 + nowKst.minute) / 1440) * 100}% - 1px)` }} />
+                    )}
+                  </div>
+                  <div className="relative h-4 text-[10px] font-bold text-slate-400 mt-1 font-mono">
+                    {[...bandInfo.segments.map(([a]) => a), 24].map((h) => (
+                      <span key={h} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${(h / 24) * 100}%` }}>{h === 24 ? '24시' : h}</span>
+                    ))}
+                  </div>
+                  <div className="flex gap-3 mt-1.5 text-[11px] font-extrabold text-slate-600 whitespace-nowrap overflow-x-auto no-scrollbar">
+                    <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#f59e0b]" /> 중간부하</span>
+                    <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#dc2626]" /> 최대부하</span>
+                    <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#475569]" /> 경부하</span>
+                  </div>
                 </div>
-                <div className="absolute -top-1 w-[3px] h-[30px] bg-slate-900 rounded" style={{ left: `calc(${((getKSTParts().hour * 60 + getKSTParts().minute) / 1440) * 100}% - 1px)` }} />
-              </div>
-              <div className="relative h-4 text-[10px] font-bold text-slate-400 mt-1 font-mono">
-                {[...loadBandInfo().segments.map(([a]) => a), 24].map((h) => (
-                  <span key={h} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${(h / 24) * 100}%` }}>{h === 24 ? '24시' : h}</span>
-                ))}
-              </div>
-              <div className="flex gap-3 mt-1.5 text-[11px] font-extrabold text-slate-600 whitespace-nowrap overflow-x-auto no-scrollbar">
-                <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#f59e0b]" /> 중간부하</span>
-                <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#dc2626]" /> 최대부하</span>
-                <span><span className="inline-block w-2.5 h-2.5 rounded-[3px] bg-[#475569]" /> 경부하</span>
-              </div>
-            </div>
+              );
+            })()}
             <button
               type="button"
               onClick={() => savePref({ open: !pref.open })}
@@ -3230,7 +3247,7 @@
         '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />',
         '  <meta name="apple-mobile-web-app-title" content="월검침관리" />',
         '  <meta name="theme-color" content="#0f172a" />',
-        '  <title>검침 v49.12.31.17</title>',
+        '  <title>검침 P</title>',
         '  <link rel="manifest" href="./manifest.json" />',
         '  <script src="https://cdn.tailwindcss.com/3.4.17">' + closeTag,
         '  <link rel="preconnect" href="https://fonts.googleapis.com" />',
@@ -5805,10 +5822,8 @@
                 <div className="min-w-0">
                   <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight leading-tight truncate flex items-center gap-1.5">
                     <span>검침</span>
-                    <span className="hidden sm:inline text-[11px] sm:text-xs font-bold text-slate-300">{APP_VERSION}</span>
+                    <span className={`inline text-[11px] sm:text-xs font-extrabold font-mono whitespace-nowrap ${APP_VERSION_RECENT ? 'text-amber-300 bg-amber-400/20 px-1.5 py-0.5 rounded' : 'text-slate-300'}`}>{APP_VERSION}</span>
                   </h1>
-                  {/* 모바일(384px)에서는 버전이 잘리지 않도록 제목 아래 한 줄에 표시 */}
-                  <p className="sm:hidden text-[10px] font-bold text-slate-300 leading-none font-mono whitespace-nowrap">{APP_VERSION}</p>
                   <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300">
                     {lastSavedNote
                       ? `최근: ${lastSavedNote} (${lastSyncedAt || '완료'})`
@@ -6545,7 +6560,7 @@
                 {/* 현장 검침 입력 폼 */}
                 {!isResultLocked && (
                   <form noValidate onSubmit={handleSaveDailyReading} className="space-y-4">
-                    <MeterTimingPlanner ind={indNo.map(Number)} gen={genNo.map(Number)} isLastDay={isLastDay} />
+                    <MeterTimingPlanner ind={indNo.map(Number)} gen={genNo.map(Number)} isLastDay={isLastDay} targetYmd={`${selectedYm}-${String(selectedDay).padStart(2, '0')}`} />
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                       {/* 1) 산업용 전기 */}
                       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
